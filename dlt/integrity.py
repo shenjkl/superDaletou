@@ -1481,8 +1481,8 @@ def check_database(path):
                 original = db.execute('SELECT request_sha256,request_json,created_at FROM bundled_snapshot_import_fences '
                                       'WHERE request_key=?', (retry_of,)).fetchone()
                 _require(original is not None and original[:2] == (digest, request_raw))
-                _require(not db.execute('SELECT 1 FROM bundled_snapshot_import_retries WHERE retry_of=?',
-                                        (retry_of,)).fetchone())
+                _require(not db.execute('SELECT 1 FROM bundled_snapshot_import_retries WHERE retry_of=? '
+                                        'AND request_key<>?', (retry_of, key)).fetchone())
                 _require(not db.execute('SELECT 1 FROM bundled_snapshot_import_retries WHERE request_key=?',
                                         (retry_of,)).fetchone())
                 _require(isinstance(request_raw, bytes) and hashlib.sha256(request_raw).hexdigest() == digest
@@ -2252,7 +2252,8 @@ def check_database(path):
                 original = db.execute('SELECT request_sha256,request_json,created_at FROM pair_write_fences WHERE request_key=?',
                                       (retry_of,)).fetchone()
                 _require(original is not None and original[:2] == (digest, request_raw))
-                _require(not db.execute('SELECT 1 FROM pair_write_retries WHERE retry_of=?', (retry_of,)).fetchone()
+                _require(not db.execute('SELECT 1 FROM pair_write_retries WHERE retry_of=? AND request_key<>?',
+                                        (retry_of, key)).fetchone()
                          and not db.execute('SELECT 1 FROM pair_write_retries WHERE request_key=?', (retry_of,)).fetchone())
                 stamp, fence_stamp = datetime.fromisoformat(created_at), datetime.fromisoformat(original[2])
                 _require(stamp.tzinfo is not None and fence_stamp.tzinfo is not None and stamp >= fence_stamp)
@@ -2308,8 +2309,8 @@ def check_database(path):
                 original = db.execute('SELECT request_sha256,request_json,created_at FROM experiment_series_write_fences '
                                       'WHERE request_key=?', (retry_of,)).fetchone()
                 _require(original is not None and original[:2] == (digest, request_raw))
-                _require(not db.execute('SELECT 1 FROM experiment_series_write_retries WHERE retry_of=?',
-                                        (retry_of,)).fetchone())
+                _require(not db.execute('SELECT 1 FROM experiment_series_write_retries WHERE retry_of=? '
+                                        'AND request_key<>?', (retry_of, key)).fetchone())
                 _require(not db.execute('SELECT 1 FROM experiment_series_write_retries WHERE request_key=?',
                                         (retry_of,)).fetchone())
                 _require(isinstance(request_raw, bytes) and _sha(request_raw) == digest
@@ -2427,7 +2428,8 @@ def check_database(path):
                 original = db.execute('SELECT request_sha256,request_json,created_at FROM evaluation_write_fences '
                                       'WHERE request_key=?', (retry_of,)).fetchone()
                 _require(original is not None and original[:2] == (digest, request_raw))
-                _require(not db.execute('SELECT 1 FROM evaluation_write_retries WHERE retry_of=?', (retry_of,)).fetchone()
+                _require(not db.execute('SELECT 1 FROM evaluation_write_retries WHERE retry_of=? AND request_key<>?',
+                                        (retry_of, key)).fetchone()
                          and not db.execute('SELECT 1 FROM evaluation_write_retries WHERE request_key=?', (retry_of,)).fetchone())
                 stamp, fence_stamp = datetime.fromisoformat(created_at), datetime.fromisoformat(original[2])
                 _require(stamp.tzinfo is not None and fence_stamp.tzinfo is not None and stamp >= fence_stamp)
