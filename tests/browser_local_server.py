@@ -20,6 +20,12 @@ if os.environ.get('DLT_BROWSER_TEST_PAPER_CLOCK_OFFSET_DAYS'):
     app_module.PaperResults = BrowserTestPaperResults
 
 
+if os.environ.get('DLT_BROWSER_TEST_REGISTRY_STATE'):
+    import fake_registry
+
+    fake_registry.apply_server_patch(Path(os.environ['DLT_BROWSER_TEST_REGISTRY_STATE']).resolve())
+
+
 data_directory = Path(sys.argv[1]).resolve()
 data_directory.mkdir(parents=True, exist_ok=True)
 protect_private_directory(data_directory)

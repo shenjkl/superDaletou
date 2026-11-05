@@ -4,6 +4,7 @@ import base64
 import hashlib
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -66,7 +67,11 @@ class PaperReplayTests(unittest.TestCase):
         bundle = build_paper_replay(self.path, 'exp', clock=lambda: self.now)
         file = self.path.with_name('replay.json')
         file.write_bytes(_canonical(bundle))
-        run = subprocess.run([sys.executable, '-m', 'dlt.paper_replay', str(file)], capture_output=True, text=True)
+        # The CLI reports Chinese messages; pin the child encoding so the host console
+        # code page cannot turn a passing run into a decode error.
+        environment = {**os.environ, 'PYTHONIOENCODING': 'utf-8'}
+        run = subprocess.run([sys.executable, '-m', 'dlt.paper_replay', str(file)],
+                             capture_output=True, text=True, encoding='utf-8', env=environment)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads(run.stdout)['status'], 'matched')
         bundle['replicas'][0]['candidate']['expected']['gross'] = '999'
@@ -77,7 +82,8 @@ class PaperReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(PaperReplayError, '不一致'):
             verify_paper_replay(bundle)
         file.write_text('{"format":"one","format":"two"}', encoding='utf-8')
-        failed = subprocess.run([sys.executable, '-m', 'dlt.paper_replay', str(file)], capture_output=True, text=True)
+        failed = subprocess.run([sys.executable, '-m', 'dlt.paper_replay', str(file)],
+                                capture_output=True, text=True, encoding='utf-8', env=environment)
         self.assertEqual(failed.returncode, 2)
         self.assertIn('重复字段', json.loads(failed.stdout)['error'])
 
