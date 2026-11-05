@@ -64,31 +64,36 @@ test('stale protocol without an eligible successor does not offer unsafe actions
   assert.doesNotMatch(html, /创建关联新版本/);
 });
 
-test('successor submit sends explicit confirmation and refreshes the linked version', async () => {
-  const calls = [], notices = [], button = {disabled: false, isConnected: true};
-  const form = {dataset: {reservation: 'old-id'}, querySelector: () => button};
+test('successor submit sends explicit confirmation through the write journal', async () => {
+  const calls = [], button = {disabled: false, isConnected: true};
+  const editor = {innerHTML: 'stale editor markup'};
+  const form = {dataset: {reservation: 'old-id'}, isConnected: true, querySelector: () => button};
   const context = {FormData: class {constructor(){this.data=[['reason','  upgrade  '],['confirm','on']];} get(key) {return key === 'reason' ? '  upgrade  ' : 'on';} entries(){return this.data[Symbol.iterator]();}},
-    runFixedEvaluationWrite:async(_op,body)=>{calls.push({url:'/api/fixed-evaluations/supersede',body});return {phase:'accepted'};},
-    backendPost: async (url, body) => {calls.push({url, body}); return {reservation: {id: 'new-id'}};},
-    refreshReservations: async () => calls.push('refresh'), toast: text => notices.push(text), el: () => null};
+    // the refresh now belongs to the write journal, so a direct post or a direct refresh would both be a contract break
+    runFixedEvaluationWrite:async(op,body,notice)=>{calls.push({op,body,notice});return {phase:'accepted'};},
+    backendPost: async () => {throw Error('the successor write must not bypass the journal');},
+    refreshReservations: async () => {throw Error('the successor write must refresh through the journal');},
+    toast: () => {}, el: id => id === 'fixed-eval-editor' ? editor : null};
   vm.runInNewContext(submitter, context);
   await context.submitEvaluationSuccessor(form);
-  assert.equal(calls[0].url, '/api/fixed-evaluations/supersede');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].op, 'supersede');
   assert.equal(calls[0].body.reservation_id, 'old-id');
   assert.equal(calls[0].body.reason, 'upgrade');
   assert.equal(calls[0].body.confirmed, true);
-  assert.equal(calls[1], 'refresh');
-  assert.match(notices[0], /保留原协议/);
+  assert.match(calls[0].notice, /保留原协议/);
+  assert.equal(editor.innerHTML, '', 'the accepted successor left the old editor open');
   assert.equal(button.disabled, false);
 });
 
 test('successor submit shows server rejection and re-enables the action', async () => {
   const error = {textContent: ''}, button = {disabled: false, isConnected: true};
-  const form = {dataset: {reservation: 'old-id'}, querySelector: () => button};
+  // the product reads the error slot from the form, not from the document, so the lookup has to tell the two apart
+  const form = {dataset: {reservation: 'old-id'}, isConnected: true, querySelector: selector => selector === '#supersede-fixed-eval-error' ? error : button};
   const context = {FormData: class {constructor(){this.data=[['reason','upgrade'],['confirm','on']];} get(key) {return key === 'reason' ? 'upgrade' : 'on';} entries(){return this.data[Symbol.iterator]();}},
     runFixedEvaluationWrite:async()=>{throw Error('已有运行记录');},
-    backendPost: async () => {throw Error('已有运行记录');}, refreshReservations: async () => {throw Error('unexpected refresh');},
-    toast: () => {}, el: id => id === 'supersede-fixed-eval-error' ? error : null};
+    backendPost: async () => {throw Error('unexpected direct post');}, refreshReservations: async () => {throw Error('unexpected refresh');},
+    toast: () => {}, el: () => null};
   vm.runInNewContext(submitter, context);
   await context.submitEvaluationSuccessor(form);
   assert.equal(error.textContent, '已有运行记录');

@@ -29,12 +29,13 @@ test('legacy records show escaped inputs and complete declaration history',()=>{
   assert.match(html,/参考第 26122 期/);assert.match(html,/既有声明不会删除/);
   assert.doesNotMatch(html,/<本人说明>/);
 });
-test('submitting declaration invalidates prior audit and preserves id on retry',async()=>{
+test('submitting a declaration sends only business fields and invalidates the prior audit',async()=>{
   const {ctx,audit,form,button}=setup();let payload;
+  // the request identity belongs to the write journal, so the view must not invent one
   ctx.getDeclarationWriteJournal=()=>({begin:async body=>{payload=body;return {phase:'accepted'};}});
   await ctx.submitLegacyOrigin(form);
-  assert.equal(payload.event_id,'event-1');assert.equal(payload.evaluation_key,'legacy-1');
-  assert.equal(payload.issue,'26122');assert.equal(payload.confirmed,true);
+  // the payload comes from the vm realm, so it is copied into this realm before a strict comparison
+  assert.deepEqual({...payload},{evaluation_key:'legacy-1',kind:'historical',issue:'26122',reason:'本人回忆',confirmed:true});
   assert.match(audit.innerHTML,/请重新核对/);assert.equal(button.disabled,false);
 });
 test('failed declaration leaves previous audit untouched and reports error',async()=>{
@@ -108,7 +109,8 @@ test('an unavailable origin cannot submit, including by a programmatic call',asy
 test('new edits made while a declaration is being saved stay dirty',async()=>{
   const {ctx,form,data,button}=setup();let release,entered;
   const waiting=new Promise(resolve=>{release=resolve;}),reached=new Promise(resolve=>{entered=resolve;});
-  form.dataset.dirty='true';ctx.backendPost=async()=>{entered();await waiting;};
+  form.dataset.dirty='true';
+  ctx.getDeclarationWriteJournal=()=>({begin:async()=>{entered();await waiting;return {phase:'accepted'};}});
   const pending=ctx.submitLegacyOrigin(form);await reached;
   assert.equal(button.disabled,true);data.reason='保存期间继续填写';release();await pending;
   assert.equal(data.reason,'保存期间继续填写');assert.equal(form.dataset.dirty,'true');assert.equal(button.disabled,false);
