@@ -181,3 +181,31 @@ test('custom and historical records remain distinctly labelled in scenario compa
   custom.result.scenario.source_issue = '26123';
   assert.match(c.liveScenarioComparison(), /对照结果已隐藏/);
 });
+
+const TIP = '包含未中奖及罕见大奖';
+const MEAN_LABEL = '理论平均奖金（税前）';
+
+test('the fixed payout scenario discloses the draw model, payout, cap, price and tax assumptions', () => {
+  const html = setup().liveEvaluation();
+  for (const copy of [/按均匀随机开奖假设计算/, /固定情景/, /不重算新增中奖者分奖或限额/, /不含派奖/,
+    /票价取草稿中的人工假设/, /每份替代方案分别计税/, /没有其他同一期、同一游戏的中奖收入/,
+    /自定义输入的来源无法自动核验/, /此计算不是下一期奖金预测/]) assert.match(html, copy);
+  assert.doesNotMatch(html, /官方预测|官方开奖预测|预测下一期奖金/);
+});
+
+test('computed and compared results tip the mean prize column and still disclaim any official forecast', () => {
+  const c = setup();
+  c.backend.liveEval = entry('one', '26122');
+  const result = c.liveEvaluationResult();
+  assert.match(result, new RegExp(`<span title="${TIP}" tabindex="0" aria-description="${TIP}">${MEAN_LABEL}</span>`));
+  assert.match(result, /计税单位为同一人、同一期、同一游戏/);
+  assert.match(result, /固定奖金与税费条件均为研究假设/);
+  assert.doesNotMatch(result, /官方预测|预测下一期/);
+  c.backend.evalCompareKeys = ['one', 'two'];
+  c.backend.liveEvalHistory = [entry('one', '26123'), entry('two', '26122')];
+  c.backend.evalCompareReady = true;
+  const compared = c.liveScenarioComparison();
+  assert.match(compared, new RegExp(`<span title="${TIP}" tabindex="0">${MEAN_LABEL}</span>`));
+  assert.match(compared, /不能用于推断未来收益，也不对情景或方案排名/);
+  assert.doesNotMatch(compared, /官方预测|预测下一期/);
+});

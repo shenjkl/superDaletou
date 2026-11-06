@@ -122,3 +122,16 @@ test('late response from an old connection cannot replace verified data after re
   assert.match(c.root.innerHTML,/重连后新结果/);
   assert.doesNotMatch(c.root.innerHTML,/旧连接结果/);
 });
+
+test('counts and finished jobs are bounded by the non-upgrade disclaimers in both states', () => {
+  const c=makeContext(),empty=input();
+  empty.snapshots=[];empty.detail=null;empty.jobs=[];empty.plans=[];empty.experiments=[];empty.series=[];
+  for(const data of [input(), empty]){
+    const html=c.overviewContent(data);
+    assert.match(html,/训练完成或出现中奖结果，都不自动证明方法优于随机或可以盈利。/);
+    assert.match(html,/本人留存的来源和时间未经独立认证，不能据此认定方法有效。/);
+    assert.match(html,/不代表官方资料已认证或所有历史结果有效。/);
+    assert.doesNotMatch(html,/已证明优于随机|结论已认证|建议购买/);
+  }
+  assert.match(c.overviewContent(null),/正在读取本机研究记录/);
+});
