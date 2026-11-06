@@ -385,11 +385,23 @@ test('real Chrome restores a lost source-review response after LocalServer proce
     }
     assert.equal(replacementRemainder.length, 0);
 
-    await evaluate(`document.querySelector('#source-correction-section [data-action="prepare-source-correction"]').click()`);
-    for (let i = 0; i < 100; i++) {
-      if (await evaluate("Boolean(document.querySelector('#source-correction-form'))")) break;
-      await new Promise(resolve => setTimeout(resolve, 50));
+    // The correction form is built synchronously from the page's three second backend cache, and a
+    // dismiss only guarantees the machine copy is gone before that cache has caught up. Open the form
+    // through the product's own control until that control really offers both reviews, so the fill
+    // below cannot silently select into a stale option list (an absent option reads as an empty value).
+    let correctionChoices = null;
+    for (let i = 0; i < 150; i++) {
+      await evaluate(`document.querySelector('#source-correction-section [data-action="prepare-source-correction"]').click()`);
+      correctionChoices = await evaluate(`(() => {const form=document.querySelector('#source-correction-form');
+        if(!form)return null;return {old:[...(form.elements.old.options||[])].map(option=>option.value),
+          replacement:[...(form.elements.new.options||[])].map(option=>option.value)};})()`);
+      if (correctionChoices && correctionChoices.old.includes(originalReview.review_id)
+          && correctionChoices.replacement.includes(replacementReview.review_id)) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+      correctionChoices = null;
     }
+    assert.ok(correctionChoices, `the product never offered both reviews in the correction form: ${JSON.stringify(correctionChoices)}`);
+    await evaluate(`(() => {const details=document.querySelector('#source-correction-section details');if(details)details.open=true;return 1;})()`);
     shouldDropCorrection = true;
     await evaluate(`(() => {
       const form=document.querySelector('#source-correction-form');

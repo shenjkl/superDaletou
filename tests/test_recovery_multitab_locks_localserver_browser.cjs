@@ -35,9 +35,9 @@ const PANEL_EXPRESSION = '(() => {const root=document.getElementById(\'restore-w
   + 'actions:[...root.querySelectorAll(\'[data-recovery-write]\')].map(b=>b.dataset.recoveryWrite).sort().join(\'|\'),'
   + 'keys:[...new Set([...root.querySelectorAll(\'[data-recovery-write]\')].map(b=>b.dataset.request))].sort().join(\'|\')};})()';
 
-test('two Chrome tabs share one recovery write journal and contend per destination on the Web Lock', {
+test('two Chrome tabs share one recovery write journal, contend per destination on the Web Lock and survive a store version change', {
   skip: !browser || !tempRoot || !fs.existsSync(python),
-  timeout: 420000,
+  timeout: 600000,
 }, async () => {
   const root = path.resolve(tempRoot);
   const allowed = path.join(path.resolve(repository, '.tmp'), 'recovery-browser');
@@ -258,9 +258,24 @@ test('two Chrome tabs share one recovery write journal and contend per destinati
     // Tab A intercepts its own prepare at the request stage and is then left paused, which keeps the
     // Web Lock and the IndexedDB copy held for as long as the test needs the contention window.
     const hold = { resolve: null, params: null };
+    // Phase 8 holds this page's own reconciliation queries mid-flight. That is the only way to prove
+    // a submit is refused by the page it belongs to, because no other page touches the destination.
+    const statusHold = { on: false, paused: [] };
     a.paused.push(params => {
       const atResponse = typeof params.responseStatusCode === 'number';
-      if (atResponse || new URL(params.request.url).pathname !== PREPARE_PATH) return a.release(params);
+      const pathname = new URL(params.request.url).pathname;
+      if (!atResponse && pathname === STATUS_PATH && params.request.method === 'GET') {
+        a.counts.status++;
+        if (statusHold.on) {
+          statusHold.paused.push(params);
+          return;
+        }
+        return a.release(params);
+      }
+      if (atResponse || pathname !== PREPARE_PATH) {
+        if (!atResponse && pathname === FENCE_PATH && params.request.method === 'POST') a.counts.fence++;
+        return a.release(params);
+      }
       a.counts.prepare++;
       a.outbound.prepare.push(String(params.request.postData || ''));
       if (hold.resolve) {
@@ -274,6 +289,8 @@ test('two Chrome tabs share one recovery write journal and contend per destinati
     await a.send('Fetch.enable', { patterns: [
       { urlPattern: `${origin}${PREPARE_PATH}*`, requestStage: 'Request' },
       { urlPattern: `${origin}${PREPARE_PATH}*`, requestStage: 'Response' },
+      { urlPattern: `${origin}${STATUS_PATH}*`, requestStage: 'Request' },
+      { urlPattern: `${origin}${FENCE_PATH}*`, requestStage: 'Request' },
     ] });
     // Tab B is intercepted only to count what actually leaves that page; every request is released,
     // so a zero counter there means the second tab never attempted the write at all.
@@ -364,7 +381,20 @@ test('two Chrome tabs share one recovery write journal and contend per destinati
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
     };
+    // A click whose refusal must be a storage failure rather than object contention. The message is
+    // returned so the caller can name the exact underlying error in its own assertion text.
+    const readJournalState = session => session.evaluate(`(async () => {
+      try { const entries = await window.SourceWriteJournal.browserStore(window.indexedDB).list();
+        return JSON.stringify({ outcome: 'READABLE', count: entries.length }); }
+      catch (error) { return JSON.stringify({ outcome: 'THREW', message: String(error && error.message) }); }
+    })()`);
     const restorePath = name => path.join(dataDirectory, 'restore', name);
+    const releaseHeldStatus = async () => {
+      const held = statusHold.paused.splice(0, statusHold.paused.length);
+      statusHold.on = false;
+      for (const params of held) await a.release(params);
+      return held.length;
+    };
 
     mark('phase 1: hold the first tab prepare request before it reaches LocalServer');
     const firstCandidate = restorePath('candidate-mt-1.sqlite');
@@ -395,12 +425,25 @@ test('two Chrome tabs share one recovery write journal and contend per destinati
     assert.equal(heldRow.retry_of, null);
     assert.ok(!heldRow.raw.includes('password'), 'the machine copy must not store the passphrase');
 
-    // Gate the hold before relying on it: the same page must refuse its own follow up query on the
-    // object it is still writing, which is the exact mechanism the other tab's refusal depends on.
-    // A refusal here also rules out a deferred lock in a background tab, which would otherwise make
-    // the cross page assertions pass for the wrong reason.
-    await expectRefused(a, 'check', heldRow.request_key, 'the writing page\'s own query');
-    assert.equal(a.counts.prepare, 1, 'the self refused query must not resend the held prepare');
+    // Gate the hold before relying on it: a mutating action on the object this page is still writing
+    // must be refused, which is the exact mechanism the other tab's refusal depends on. A refusal here
+    // also rules out a deferred lock in a background tab, which would otherwise make the cross page
+    // assertions pass for the wrong reason.
+    await expectRefused(a, 'fence', heldRow.request_key, 'the writing page\'s own fence');
+    assert.equal(a.counts.fence, 0, 'the self refused fence must never reach LocalServer');
+    assert.equal(a.counts.prepare, 1, 'the self refused action must not resend the held prepare');
+    // Reading the same object is not a competing write. The query has to be answered while the write is
+    // still in flight, because a page may neither block on nor blame another page for reconciling.
+    await clearToast(a);
+    await clickPanel(a, 'check', heldRow.request_key, 200);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    const selfQuery = await peekToast(a);
+    assert.ok(!selfQuery.includes(CONTENTION),
+      `the page refused its own read-only query while writing: ${JSON.stringify(selfQuery)}`);
+    assert.equal(a.counts.fence, 0, 'a read-only query must not fence the in-flight write');
+    assert.equal(a.counts.prepare, 1, 'a read-only query must not resend the held prepare');
+    assert.equal((await rowFor(a, firstCandidate)).phase, 'submitted',
+      'a read-only query while the write is in flight must leave the copy awaiting confirmation');
 
     mark('phase 2: the second tab reads the same copy and is refused on that destination');
     const sharedRow = await b.poll(async () => {
@@ -416,10 +459,19 @@ test('two Chrome tabs share one recovery write journal and contend per destinati
     await expectRefused(b, 'fence', heldRow.request_key, 'the other page\'s fence');
     assert.equal(b.counts.fence, 0, 'a lock refused fence must never reach LocalServer');
     assert.equal(b.counts.prepare, 0, 'the refused fence must not turn into a resubmit');
-    await expectRefused(b, 'check', heldRow.request_key, 'the other page\'s status query');
+    // The other page may read the pending object freely: a status query is not a competing write, so
+    // it must be answered without touching either write route and without rewriting the held copy.
+    await clearToast(b);
+    await clickPanel(b, 'check', heldRow.request_key, 200);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    const otherQuery = await peekToast(b);
+    assert.ok(!otherQuery.includes(CONTENTION),
+      `the second tab was refused a read-only query on the object the first tab is writing: ${JSON.stringify(otherQuery)}`);
+    assert.equal(b.counts.fence, 0, 'a read-only query must never fence the in-flight write');
+    assert.equal(b.counts.prepare, 0, 'a read-only query must never resend the in-flight write');
     assert.deepEqual(ledger().fences, [], 'a refused fence must not write a fence row');
     assert.equal((await rowFor(b, firstCandidate)).phase, 'submitted',
-      'the refused actions must leave the other tab\'s copy awaiting confirmation');
+      'the read-only query must leave the other tab\'s copy awaiting confirmation');
 
     await clearToast(b);
     assert.equal((await fillPrepare(b, firstCandidate)), true, 'the second tab prepare form was not fillable');
@@ -567,6 +619,158 @@ test('two Chrome tabs share one recovery write journal and contend per destinati
     assert.equal(finalLedger.candidates.length, 2, 'the real candidate files must survive the cleanup');
     const integrity = await a.evaluate("fetch('/api/integrity',{credentials:'same-origin'}).then(response => response.json())");
     assert.equal(integrity.check?.status, 'passed', `integrity check reported ${JSON.stringify(integrity).slice(0, 300)}`);
+
+    mark('phase 7: another page upgrading the shared store version fails loudly in both tabs');
+    // The store was emptied by the cleanup above, so write one more accepted copy first: the version
+    // conflict has to be tested against a journal that really holds a row.
+    const thirdCandidate = restorePath('candidate-mt-3.sqlite');
+    assert.equal((await fillPrepare(a, thirdCandidate)), true, 'the third destination form was not fillable');
+    await a.waitFor("document.body.dataset.serverStatus==='verified'", 'the first tab to verify its connection', 300);
+    const preparesBeforeBump = a.counts.prepare;
+    await submitPrepare(a);
+    const thirdRow = await a.poll(async () => {
+      const entry = await rowFor(a, thirdCandidate);
+      return entry && entry.phase === 'accepted' ? entry : null;
+    }, 'the copy written after the cleanup was not accepted', 600);
+    assert.equal(a.counts.prepare, preparesBeforeBump + 1, 'the third destination must be sent exactly once');
+    await a.waitFor(panelHas(thirdRow.request_key), 'the first tab panel to render the third copy', 900);
+    // The page's own refresh loop queries the status of every stored copy, so the counter has to be
+    // demonstrably live before the bump; otherwise "no status query after the bump" is vacuous.
+    const statusBeforeProbe = a.counts.status;
+    await new Promise(resolve => setTimeout(resolve, 4000));
+    assert.ok(a.counts.status > statusBeforeProbe,
+      'the refresh loop must have been querying status before the bump for the later zero to mean anything');
+
+    // The upgrade can only complete because the product closes its own connection on versionchange;
+    // a handler that kept it open would leave this request blocked until the timeout below fires.
+    const bumped = await b.evaluate(`(async () => {
+      window.__bump = { events: [] };
+      return await new Promise((resolve, reject) => {
+        const request = indexedDB.open('dlt-source-write-journal', 2);
+        request.onupgradeneeded = event => window.__bump.events.push('upgrade:' + event.oldVersion + '->' + event.newVersion);
+        request.onblocked = () => window.__bump.events.push('blocked');
+        request.onerror = () => reject(new Error('the version 2 open failed: ' + JSON.stringify(String(request.error))));
+        request.onsuccess = () => {
+          window.__bump.connection = request.result;
+          resolve(JSON.stringify({ version: request.result.version, stores: [...request.result.objectStoreNames],
+            events: window.__bump.events }));
+        };
+        setTimeout(() => reject(new Error('the shared store never released version 1; events='
+          + window.__bump.events.join(','))), 12000);
+      });
+    })()`);
+    const upgrade = JSON.parse(bumped);
+    assert.equal(upgrade.version, 2, 'the other page must really have taken the shared store to version 2');
+    assert.deepEqual(upgrade.stores, ['writes'], 'the product object store must still be the only store');
+    assert.ok(upgrade.events.includes('upgrade:1->2'),
+      `the store was never upgraded, events: ${JSON.stringify(upgrade.events)}`);
+
+    // One database, so the conflict has to reach both pages, and neither may answer it by pretending
+    // the journal is empty or by touching LocalServer.
+    const aRead = JSON.parse(await readJournalState(a));
+    const bRead = JSON.parse(await readJournalState(b));
+    assert.equal(aRead.outcome, 'THREW', 'the first tab must not read a version 1 store as if it were empty');
+    assert.equal(bRead.outcome, 'THREW', 'the second tab shares exactly the same version conflict');
+    assert.match(aRead.message, /version/i, `the underlying IndexedDB error must be surfaced, got ${aRead.message}`);
+    assert.equal(aRead.message, bRead.message, 'both pages must fail on the same stored version');
+    assert.equal(a.counts.fence, 0, 'a storage failure must not fence any request');
+    // The panel must swap to its own read failure notice instead of going blank, and the loop must
+    // then stop sending status queries for the row it can no longer read.
+    await a.waitFor('(() => {const root=document.getElementById(\'restore-write-journal\');'
+      + 'if(!root)return false;const text=root.textContent;'
+      + 'return text.includes(\'恢复待确认记录读取失败\') && /version/i.test(text);})()',
+      'the first tab panel to report the store read failure instead of hiding it', 900);
+    assert.ok(!(await panel(a)).text.includes(thirdRow.request_key),
+      'the failure notice replaces the rows, so the panel must not keep claiming a readable copy');
+    // Status queries that were already in flight when the version changed still land, so the baseline
+    // for the later zero is taken after that settles; the window is three refresh cycles long.
+    await new Promise(resolve => setTimeout(resolve, 4000));
+    const statusAtBump = a.counts.status;
+    await new Promise(resolve => setTimeout(resolve, 10000));
+    assert.equal(a.counts.status, statusAtBump,
+      `a store version conflict must stop every status query, saw ${a.counts.status - statusAtBump} more`);
+    assert.equal(a.counts.prepare, preparesBeforeBump + 1, 'a storage failure must never resend the accepted write');
+
+    mark('phase 7: removing the version conflict reopens the store and writes again');
+    await b.evaluate('(() => { if(window.__bump.connection) window.__bump.connection.close(); return 1; })()');
+    const deleted = await b.evaluate(`(async () => { return await new Promise((resolve, reject) => {
+      const request = indexedDB.deleteDatabase('dlt-source-write-journal');
+      request.onblocked = () => { window.__deleteBlocked = true; };
+      request.onerror = () => reject(new Error('the store could not be deleted: ' + JSON.stringify(String(request.error))));
+      request.onsuccess = () => resolve('deleted');
+      setTimeout(() => reject(new Error('deleteDatabase timed out; blocked=' + Boolean(window.__deleteBlocked))), 12000);
+    }); })()`);
+    assert.equal(deleted, 'deleted', 'the version 2 database must be removable once every connection is closed');
+    const fourthCandidate = restorePath('candidate-mt-4.sqlite');
+    const preparesBeforeRecovery = a.counts.prepare;
+    assert.equal((await fillPrepare(a, fourthCandidate)), true, 'the fourth destination form was not fillable');
+    await a.waitFor("document.body.dataset.serverStatus==='verified'", 'the first tab to verify its connection', 300);
+    await submitPrepare(a);
+    const fourthRow = await a.poll(async () => {
+      const entry = await rowFor(a, fourthCandidate);
+      return entry && entry.phase === 'accepted' ? entry : null;
+    }, 'the store was not reopened and writable again after the version conflict was removed', 600);
+    assert.equal(a.counts.prepare, preparesBeforeRecovery + 1, 'the reopened store must be sent exactly once');
+    assert.match(fourthRow.request_key, UUID_V4);
+    assert.equal(fourthRow.phase, 'accepted');
+    const reopened = JSON.parse(await readJournalState(a));
+    assert.equal(reopened.outcome, 'READABLE', 'the reopened store must be readable again');
+    assert.equal(reopened.count, 1, 'only the copy written after the conflict may survive on the machine');
+    await a.waitFor('(() => {const root=document.getElementById(\'restore-write-journal\');'
+      + 'return root && !root.textContent.includes(\'恢复待确认记录读取失败\') '
+      + `&& root.textContent.includes(${JSON.stringify(fourthRow.request_key)});})()`,
+      'the first tab panel to render the recovered copy instead of the read failure', 900);
+    const recovered = await ledger();
+    assert.deepEqual(recovered.requests.map(row => row.request.destination).sort(),
+      [firstCandidate, secondCandidate, thirdCandidate, fourthCandidate].sort(),
+      'every accepted prepare must keep exactly one server receipt');
+    assert.equal(recovered.requests.some(row => row.request_key === thirdRow.request_key), true,
+      'losing the machine copy in the conflict must not lose the server receipt of that write');
+    assert.deepEqual(recovered.fences, [], 'a store version conflict must not fence anything');
+    assert.deepEqual(recovered.candidates.map(entry => entry.name).sort(),
+      ['candidate-mt-1.sqlite', 'candidate-mt-2.sqlite', 'candidate-mt-3.sqlite', 'candidate-mt-4.sqlite']);
+    const finalIntegrity = await a.evaluate("fetch('/api/integrity',{credentials:'same-origin'}).then(response => response.json())");
+    assert.equal(finalIntegrity.check?.status, 'passed',
+      `integrity after the version conflict reported ${JSON.stringify(finalIntegrity).slice(0, 300)}`);
+
+    mark('phase 8: this page own reconciliation query must not refuse this page submit');
+    // Everything below happens in the first tab alone, and the second tab sends nothing at all, so a
+    // refusal that names "another page" would blame a provably idle page.
+    const bPreparesBeforeSelf = b.counts.prepare;
+    statusHold.on = true;
+    await a.poll(async () => (statusHold.paused.length ? true : null),
+      'a status query of the first tab to stay in flight, so the submit had a real reconciliation to contend with', 300);
+    const preparesBeforeSelf = a.counts.prepare;
+    assert.equal((await fillPrepare(a, fourthCandidate)), true, 'the reuse form was not fillable a second time');
+    await a.waitFor("document.body.dataset.serverStatus==='verified'", 'the first tab to verify its connection', 300);
+    await submitPrepare(a);
+    const selfInFlight = await a.poll(async () => {
+      const formState = await prepareFormState(a);
+      return formState.busy === 'true' && formState.status.includes(inFlight) ? formState : null;
+    }, 'the submit neither showed the in-flight text nor kept the form busy, so it was refused or dropped', 100);
+    assert.ok(!selfInFlight.status.includes(CONTENTION),
+      `the page refused its own submit at once, while only its reconciliation query was running: ${selfInFlight.status}`);
+    await new Promise(resolve => setTimeout(resolve, 4000));
+    const stillHeld = await prepareFormState(a);
+    assert.ok(!stillHeld.status.includes(CONTENTION),
+      `the page refused its own submit while its reconciliation query was in flight: ${stillHeld.status}`);
+    assert.equal(stillHeld.busy, 'true', 'the submit must still be waiting for its own status answer');
+    assert.equal(a.counts.prepare, preparesBeforeSelf, 'a submit waiting on reconciliation must not reach the write route');
+    assert.equal(b.counts.prepare, bPreparesBeforeSelf, 'the idle second tab must not hold this object');
+    const released = await releaseHeldStatus();
+    assert.ok(released > 0, 'no status query was ever held, so the contention window was never real');
+    await a.waitFor('(() => {const s=document.querySelector(\'#restore-prepare-form [role=status]\');'
+      + 'return s.textContent.includes(\'隔离候选已创建\');})()',
+      'the submit to finish as a reuse once its own status query was answered', 900);
+    assert.equal(a.counts.prepare, preparesBeforeSelf, 'a reused accepted copy must not send a second prepare POST');
+    assert.equal(b.counts.prepare, bPreparesBeforeSelf, 'the second tab must stay idle through the whole reuse');
+    const afterSelf = await journal(a);
+    assert.equal(afterSelf.length, 1, 'a reuse must not add a machine copy');
+    assert.equal(afterSelf[0].request_key, fourthRow.request_key, 'the reuse must keep the reopened copy');
+    assert.equal(afterSelf[0].phase, 'accepted', 'a finished reuse must stay accepted');
+    assert.equal(a.counts.fence, 0, 'a reconciliation query must never fence a request');
+    const selfLedger = await ledger();
+    assert.equal(selfLedger.requests.length, 4, 'the reuse must leave exactly one receipt per destination');
     stage = 'passed';
   } catch (error) {
     try {
