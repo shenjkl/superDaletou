@@ -27,9 +27,9 @@
 
 | 判定 | 条数 | AC |
 |---|---:|---|
-| 已验收 | 43 | 03 04 05 07 08 09 10 12 14 16 17 20 21 22 26 27 28 29 30 37 38 39 41 42 43 45 46 49 50 52 53 54 55 56 57 60 63 68 69 70 76 78 79 |
+| 已验收 | 44 | 03 04 05 07 08 09 10 11 12 14 16 17 20 21 22 26 27 28 29 30 37 38 39 41 42 43 45 46 49 50 52 53 54 55 56 57 60 63 68 69 70 76 78 79 |
 | 部分验收 | 33 | 01 02 06 13 15 18 19 23 24 25 32 33 34 35 40 44 47 48 51 58 59 61 62 64 65 66 67 71 72 73 74 75 77 |
-| 未验收 | 3 | 11 31 36 |
+| 未验收 | 2 | 31 36 |
 | 证据不可核验 | 0 | 本轮未把任何 AC 判为该级；但 AC73 的"真实 Chrome 八页离线"台账叙述属此类，已在行内注明 |
 
 ## AC01—AC20
@@ -46,7 +46,7 @@
 | AC08 | 训练输入包含目标/保留期信息 / 提交 / 拒绝并指出时间或预处理泄漏 | `tests/test_models.py:74` `test_strict_replay_rejects_late_or_unknown_availability`、`:84` `test_strict_replay_rejects_a_prediction_after_target_availability`、`:100` `test_strict_prediction_rejects_late_prediction_and_late_inputs` | U | 已验收 | — |
 | AC09 | 执行器结束但权重缺失 / 核验 / 不发布就绪产物，生成被阻止 | `tests/test_model_repository.py:68` `test_missing_snapshot_bad_window_or_unproven_strict_replay_do_not_publish`、`:107` `test_model_is_not_ready_if_snapshot_projection_is_damaged`、`:117` `test_rehashed_artifact_with_wrong_training_targets_is_not_ready` | U | 已验收 | — |
 | AC10 | 任务运行中 / 取消 / 最终仅一个合法终态，部分产物不可推理 | `tests/test_training_jobs.py:53` `test_cancel_kills_worker_and_prevents_artifact_publication`、`:66` 单活与超时、`:76` 停止等待清理 | U | 已验收 | — |
-| AC11 | 原任务失败 / 重试 / 新运行关联原任务并保留失败日志 | 无。实现存在（`dlt/training_jobs.py:61/125`—`126` 写 `retry_of`），本会话实测 `retry_of` 在 `tests/test_training_jobs.py`、`tests/test_backtest_jobs.py`、`tests/test_backtest.py` 命中 **0** | S | **未验收** | 补：失败任务→重试新运行携带 `retry_of`、原失败日志保留、失败产物不可推理的库级用例，另加一条 H 级重试用例 |
+| AC11 | 原任务失败 / 重试 / 新运行关联原任务并保留失败日志 | `tests/test_job_retry.py:73` 失败训练→重试新运行携带 `retry_of` 且原行 `error`/`finished_at` 逐字保留、`artifact_id` 仍为空、重试自己发布产物；`:87` 在途与已成功任务不可被关联、未知标识与被取消任务分别按合同处理、四类非法 `retry_of` 形状被拒；`:108` 改种子/改名/改时限的关联重试全被拒且不留任何行；`:122` 已取消任务可关联且重试键幂等；`:165` 回测族同四条合同；`:249` H 级真实 `LocalServer` 下 `POST /api/jobs` 携带 `retry_of`、原失败日志与 `artifact_status=ready`、四种非法关联各得 400 且 `GET /api/jobs?key=` 回 404、`/api/integrity` 为 `passed` | H/U | 已验收 | 本轮补。边界：前端"重试"按钮（`prototype/app.js:463` 经 `task-write-journal` 的 `training` 操作携带 `retry_of`）仍无 C 级用例，`tests/*.cjs` 中训练重试命中 0；本轮产品代码零改动，故 AC11 判定只依赖既有服务端合同 |
 | AC12 | 同快照、方法、种子/环境 / 重放 / 合法子注和成本一致 | `tests/test_generation_replay.py:57` `test_generation_replay_redacts_free_text_and_reproduces_all_methods`、`:76` `test_digest_or_candidate_tampering_fails_replay` | U | 已验收 | — |
 | AC13 | 预算不足一注或结构 / 生成 / 无空包/超预算包，显示所需成本 | 生成侧预算校验有 U 级用例 | U | 部分验收 | `remaining_fen`／"显示所需成本"无断言；`prototype/check_budget_edges.cjs` 是 3 行一次性脚本、不是回归。补：断言响应携带所需成本字段并被面板渲染 |
 | AC14 | 有效候选 / 生成对照 / 成本、结构、追加及重复策略一致，种子来源可追溯 | `tests/test_pair_validation.py:24/37/51`（校验和不足以使不公平配对有效、复合与胆拖必须匹配声明池、模型对照不冒称候选重放） | U | 已验收 | — |
@@ -99,7 +99,7 @@
 | AC51 | 已固定包依赖截止26123，随后新增26124 / 更新 / 旧包不被自动替换或作废；若其依赖旧号码更正则标待复核 | "标待复核"有 U 级证据：`tests/test_prospective_settlement.py:363`、`tests/test_backtest_repository.py:51` | U | 部分验收 | 缺正向"新增更晚奖期不会使旧包被替换或作废"的断言。补：新增 26124 后旧固定包逐项不变的对照用例 |
 | AC52 | 从其他网站发起本机写操作或生成研究导出 / 执行 / 跨站写入被拒绝，研究导出不包含令牌、凭据和机器路径；完整备份按R49单独处理 | `tests/test_source_export_policy.py:28` `test_original_is_retained_but_not_exported_with_credentials_or_paths`；跨站拒绝另有多条 H 级门禁用例（各 `*_http.py` 的 403 分支） | U/H | 已验收 | 边界：导出用例的 handler 是替身、无真实套接字，故导出侧为 U 级；跨站 403 侧为 H 级 |
 | AC53 | 官方确认某期更正但复算失败 / 查看当前汇总 / 旧值仅历史可查，当前标记待复核并显示缺口，不保留已核验结论或填零 | `tests/test_prospective_settlement.py:363`、`:395` `test_unexpected_recalculation_failure_is_recorded_and_not_waiting`、`:553` | U | 已验收 | — |
-| AC54 | 原请求已失败/取消 / 相同键重发、同键改输入、主动重试 / 分别返回原终态、拒绝冲突、新建关联retry_of的运行 | `tests/test_prospective.py:108`、`tests/test_pair_repository.py:34`、`tests/test_research_decisions.py:258` `test_retry_is_linked_only_to_one_fenced_same_object`；H 级见 `tests/test_app.py:463` | U/H | 已验收 | 边界：**训练/回测任务**的 `retry_of` 运行关联仍零用例（即 AC11 未验收）；本条判已验收的依据是写入族与研究判断族的关联重试已有 H/U 证据，不能推广到作业族 |
+| AC54 | 原请求已失败/取消 / 相同键重发、同键改输入、主动重试 / 分别返回原终态、拒绝冲突、新建关联retry_of的运行 | `tests/test_prospective.py:108`、`tests/test_pair_repository.py:34`、`tests/test_research_decisions.py:258` `test_retry_is_linked_only_to_one_fenced_same_object`；H 级见 `tests/test_app.py:463` | U/H | 已验收 | 边界：训练/回测作业族的 `retry_of` 关联重试由 `tests/test_job_retry.py` 于同日闭合（见 AC11），本条自身的写入族与研究判断族证据不变 |
 | AC55 | 固定观察范围中有待复核或缺对奖期 / 生成报告 / 展示计划/有效/缺失范围，部分结果标为部分，不因排除缺口而自动升级结论 | `tests/test_series_report.py:46` `test_empty_partial_complete_mean_counts_only_independent_issues`、`:144` `test_unregistered_issue_after_draw_is_marked_missed`、`:156` | U | 已验收 | — |
 | AC56 | 数据是事后抓取且无历史可用时间证据 / 启动历史回测 / 可按历史重建运行并标注限制；选择严格时点重放则被拒绝 | `tests/test_models.py:74` + `tests/test_backtest.py` 按历史重建全流程运行（`dlt/backtest.py:68`） | U | 已验收 | "标注限制"的页面呈现为 V 级 |
 | AC57 | 有两笔中奖且税费规则的计税单位未核验 / 自动收益计算 / 不把包内奖金合计后自行猜税，记录阻断原因；提供核验版本后按该版本重算 | `tests/test_tax_unit_gate.py:34` `test_new_registration_rejects_unstated_tax_unit`、`:38` `test_existing_result_waits_for_review_and_recalculation` | U | 已验收 | — |
@@ -148,7 +148,7 @@
 
 - **AC36 由"已验收"改判"未验收"**：`包含未中奖及罕见大奖` 与 `prize-expectation-label` 在 `tests/` 命中 0，`prototype/app.js` 内出现 4 次——属"有实现无验收"，此前 Cluster C 的声称不成立。
 - **AC03 初判"未验收"，同日已闭合为已验收**：矩阵初次逐条核对时来源隔离链（`record_quarantine`／`/api/source-quarantine`）零用例，且 `tests/` 里 40 处 `quarantine` 命中全部属于恢复暂存隔离标记、是另一个概念，不可混用；随后新增 `tests/test_source_quarantine.py`（7 项）直接把非法号码、重复期号、幂等与冲突理由、append-only、留存失败不谎报、路由门禁与原文不可改写串成一条链，判定改回已验收，剩余边界只有面板渲染与真实套接字级 403。
-- **AC11 确认"未验收"**：作业族 `retry_of` 零命中，据此 AC54 的"已验收"限定在写入族与研究判断族。
+- **AC11 初判"未验收"，同日已闭合为已验收**：作业族 `retry_of` 当时零命中；新增 `tests/test_job_retry.py`（6 项，含一条真实 `LocalServer` H 级）后，AC54 中"作业族仍零用例"的限定已删除。
 - **band 3 的行号错锚 2 处与文件名错引 1 处**：AC45 曾被记为 `tests/test_prospective_series.py:188/195`（该两行实为 oversized-seed 与 largest-valid-seed 用例），正确锚点 `tests/test_prospective.py:188/195`；AC49 曾被记为 `tests/test_prospective_series.py:117`（实为生成器代码用例），正确锚点 `tests/test_series_report.py:117`。该段还引用过一个仓库里不存在的滚动训练测试文件（缺 `test_` 前缀），真实文件是 `tests/test_rolling_training.py`。本轮另发现两处文件级错引：`/api/pairs` 的 H 级证据实际在 `tests/test_app.py`（`test_real_train_over_local_http`），不存在独立的组合生成 HTTP 文件；AC23 的限额口径来自 `docs/backtest_limits.md` 而非用例。
 - **band 4 的行号错锚 3 处**：AC68/AC69/AC70 曾被记到 `tests/test_recovery.py:142/75/155/133/249/259/274`，该文件这几行讲的是隔离标记、真实发布与恢复副本/WAL；三条的正确锚点集中在 `tests/test_prospective_settlement.py`（见上表）。
 - **AC23 与限额矛盾**：PRD 写"500 副本"，`docs/backtest_limits.md` 与 `tests/test_backtest.py:52` 的上限是 10。需产品侧决定是改 PRD 还是改限额，再谈验收。
@@ -171,10 +171,11 @@
 
 ## 下一步（按性价比排序）
 
-1. 补 AC11 作业重试——"实现有、用例零"的硬缺口只剩这一条（AC03 已于同日补 `tests/test_source_quarantine.py` 闭合）。
+1. "实现有、用例零"的硬缺口已全部闭合（AC03 → `tests/test_source_quarantine.py`，AC11 → `tests/test_job_retry.py`）。
 2. 补 AC31/AC36/AC71 的界面分支：同一形状（提示文案 + 反向不冒称），可一个 C 级用例覆盖三条。
 3. 就 AC23 的 500 副本与限额 10 冲突向产品侧取得裁定，再决定补测口径。
 4. 备份恢复异常路径（主库写失败注入，AC33）与 AC77 的截止串联。
 5. Windows 干净环境安装与真机登录启动（影响第一类系统性缺口，需用户在场执行）。
 
 9. AC03 补测后的重跑记录：`python -m unittest -v tests.test_source_quarantine` 为 7 项通过（约 3.0 秒）；与 `tests.test_snapshots` 同批 17 项通过（约 7.1 秒）。变异检验两次：把 `dlt/official.py:108` 的 `_retain_invalid_payload` 调用去掉并改写提示，7 项中 3 failures + 2 errors；把 `dlt/snapshots.py:195` 的 `if existing and existing != expected:` 冲突校验短路为 `if False:`，7 项中 1 failure（正是幂等与冲突理由那条）。两次运行后产品文件均逐字节复原（`restored identical` 为 True，`git diff --numstat` 对两文件为空）。另实测 `sourceQuarantinePanel`／`source-quarantine-panel` 在 `tests/` 命中 0，`tests/test_official_source.py` 不存在——即面板渲染与独立 HTTP 文件均为缺口而非既有证据。
+10. AC11 补测后的重跑记录：`python -m unittest -v tests.test_job_retry` 为 6 项通过（约 17.0 秒）；与 `tests.test_training_jobs`、`tests.test_backtest_jobs` 同批 20 项通过（约 32.2 秒）。变异检验五次，逐条单独施加：M1 `dlt/training_jobs.py:128` 的 `request['retry_of']=retry_of.strip()` 改为 `pass` → 5 项失败（含 H 级那条）；M2 `:177` 终态守卫 `if original[1] not in ('failed','cancelled'):` 短路为 `if False:` → 2 项失败；M3 `:183` 配置相等校验短路 → 2 项失败；M4/M5 对 `dlt/backtest_jobs.py:94`/`:100` 施加同样两处短路 → 各 2 项与 1 项失败，全部落在回测关联用例上。五次运行后两个产品文件均逐字节复原（`restored byte-identical: True`，`git diff --numstat` 对两文件为空）。另实测前端训练重试入口 `prototype/app.js:463` 在 `tests/*.cjs` 命中 0。
