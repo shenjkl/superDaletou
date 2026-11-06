@@ -71,9 +71,11 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT/'prototype'
 ALLOWED_FILES = {'index.html', 'styles.css', 'data.js', 'calc-engine.js', 'candidate-engine.js',
                  'research-write-journal.js', 'fixed-experiment-journal.js', 'task-write-journal.js',
+                 'training-search-journal.js',
                  'update-write-journal.js', 'declaration-write-journal.js',
                  'holdout-write-journal.js', 'fixed-evaluation-write-journal.js',
-                 'prospective-closure-write-journal.js', 'source-write-journal.js',
+                 'prospective-closure-write-journal.js', 'rolling-plan-write-journal.js',
+                 'source-write-journal.js',
                  'paper-write-journal.js', 'pair-evaluation-journal.js', 'app.js'}
 
 

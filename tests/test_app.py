@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import re
 import sqlite3
 from pathlib import Path
 import tempfile
@@ -169,6 +170,15 @@ class AppTests(unittest.TestCase):
         status, headers, page = self.request('GET', '/')
         self.assertEqual(status, 200); self.assertIn('大乐透研究台', page.decode())
         self.assertEqual(headers['x-frame-options'], 'DENY')
+
+    def test_every_page_asset_is_served(self):
+        status, _, page = self.request('GET', '/')
+        self.assertEqual(status, 200)
+        names = sorted(set(re.findall(r'(?:src|href)="([A-Za-z0-9._-]+\.(?:js|css))"', page.decode('utf-8'))))
+        self.assertGreater(len(names), 10)
+        for name in names:
+            got, _, body = self.request('GET', '/' + name)
+            self.assertEqual(got, 200, f'{name} is referenced by index.html but the static whitelist blocks it: {body[:160]}')
 
     def test_integrity_read_requires_session_and_limits_concurrency(self):
         self.assertEqual(self.request('GET', '/api/integrity')[0], 401)
