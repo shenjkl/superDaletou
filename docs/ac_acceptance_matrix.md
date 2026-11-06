@@ -27,9 +27,9 @@
 
 | 判定 | 条数 | AC |
 |---|---:|---|
-| 已验收 | 42 | 04 05 07 08 09 10 12 14 16 17 20 21 22 26 27 28 29 30 37 38 39 41 42 43 45 46 49 50 52 53 54 55 56 57 60 63 68 69 70 76 78 79 |
+| 已验收 | 43 | 03 04 05 07 08 09 10 12 14 16 17 20 21 22 26 27 28 29 30 37 38 39 41 42 43 45 46 49 50 52 53 54 55 56 57 60 63 68 69 70 76 78 79 |
 | 部分验收 | 33 | 01 02 06 13 15 18 19 23 24 25 32 33 34 35 40 44 47 48 51 58 59 61 62 64 65 66 67 71 72 73 74 75 77 |
-| 未验收 | 4 | 03 11 31 36 |
+| 未验收 | 3 | 11 31 36 |
 | 证据不可核验 | 0 | 本轮未把任何 AC 判为该级；但 AC73 的"真实 Chrome 八页离线"台账叙述属此类，已在行内注明 |
 
 ## AC01—AC20
@@ -38,7 +38,7 @@
 |---|---|---|---|---|---|
 | AC01 | 有快照和待观察实验 / 打开概览 / 截止期、有效期数和来源一致，入口可达 | `tests/test_overview_view.cjs:47` `renders verified record states, calendar ordering, last success and distinct issues`；另有 `tests/test_overview_route.py` | V | 部分验收 | 该用例文件首行自称"this is not browser validation"；无 C 级证据覆盖"打开概览后三个入口真的可点"。补：真实 Chrome 概览页入口点击可达断言 |
 | AC02 | 无模型/无前瞻 / 打开相应页面 / 显示暂无结果，不出现虚构指标或曲线 | 概览页空库分支由 `test_overview_view.cjs` 覆盖 | V | 部分验收 | 生成/回测/前瞻页的"暂无结果"未逐页断言。补：逐页空库渲染断言 + 无非零指标的正向断言 |
-| AC03 | 来源包含非法号码或重复期号 / 更新 / 异常隔离，旧可用快照不丢失 | 无。实现存在（`dlt/snapshots.py`、`dlt/app.py:572`—`586` `/api/source-quarantine*`、`dlt/official.py:94` 调 `record_quarantine`），但本会话实测 `record_quarantine/list_quarantines/quarantine_document/source_quarantine` 在 `tests/` 命中 **0**；唯一命中 `tests/test_data_connection_view.cjs:26` 是 `{records:[]}` 替身 | S | **未验收** | 隔离分支从未被执行过。补：真实 HTTP 用例——非法号码/重复期号更新后 `source_quarantine` 落记录、旧快照仍可用、`/api/source-quarantine` 门禁与列表一致（注意与恢复隔离 `quarantine` 标记不是一回事） |
+| AC03 | 来源包含非法号码或重复期号 / 更新 / 异常隔离，旧可用快照不丢失 | `tests/test_source_quarantine.py:102` `test_invalid_numbers_are_quarantined_and_the_previous_snapshot_stays_usable`、`:123` `test_duplicate_issue_is_quarantined_without_replacing_retained_draws`、`:140` 幂等与冲突理由拒绝、`:154` 隔离行不可改删、`:166` 留存失败只报失败且从不导入、`:178` 列表与原文下载的路由门禁、`:209` 原文不可被改写 | U | 已验收 | 本轮补。真实套接字级 403 未单列（各 `*_http.py` 的通用门禁覆盖同形状），且隔离面板 `sourceQuarantinePanel`（`prototype/app.js:1222`）在非空记录下的渲染零断言——`tests/test_data_connection_view.cjs:26` 只提供 `{records:[]}` 替身。补：与 AC31/AC36/AC71 同批的面板文案与表列用例 |
 | AC04 | 来源更正已结算奖期 / 更新 / 差异和受影响引用可见，原记录未覆盖 | `tests/test_source_correction_http.py:60` `test_http_correction_invalidates_recalculates_and_retries_idempotently` | H | 已验收 | "差异可见"的页面呈现仍只有 V 级；不影响判定 |
 | AC05 | 已启用有效计划 / 达到计划触发点 / 执行一次逻辑更新，重复触发不双写 | `tests/test_scheduler.py:78` `test_paused_by_default_coalesces_missed_and_deduplicates_claims` | U | 已验收 | — |
 | AC06 | 跨年或改期 / 选择目标 / 由日历解析；未核验时阻断而不是数字+1 | `tests/test_calendar_correction.py:89/109/137`（截止与登记关系、改期需新观察、非法期号不能声明）、`:232` HTTP 复算保留历史 | U/H | 部分验收 | "日历未核验时阻断"分支无测试。补：未核验日历下目标期选择被拒且不做数字+1 的用例 |
@@ -147,7 +147,7 @@
 本轮逐条核对时发现的台账/子代理错记，均已就地修正：
 
 - **AC36 由"已验收"改判"未验收"**：`包含未中奖及罕见大奖` 与 `prize-expectation-label` 在 `tests/` 命中 0，`prototype/app.js` 内出现 4 次——属"有实现无验收"，此前 Cluster C 的声称不成立。
-- **AC03 改判"未验收"**：来源隔离链（`record_quarantine`／`/api/source-quarantine`）零用例；`tests/` 里 40 处 `quarantine` 命中属于恢复暂存隔离标记，是另一个概念，不可混用。
+- **AC03 初判"未验收"，同日已闭合为已验收**：矩阵初次逐条核对时来源隔离链（`record_quarantine`／`/api/source-quarantine`）零用例，且 `tests/` 里 40 处 `quarantine` 命中全部属于恢复暂存隔离标记、是另一个概念，不可混用；随后新增 `tests/test_source_quarantine.py`（7 项）直接把非法号码、重复期号、幂等与冲突理由、append-only、留存失败不谎报、路由门禁与原文不可改写串成一条链，判定改回已验收，剩余边界只有面板渲染与真实套接字级 403。
 - **AC11 确认"未验收"**：作业族 `retry_of` 零命中，据此 AC54 的"已验收"限定在写入族与研究判断族。
 - **band 3 的行号错锚 2 处与文件名错引 1 处**：AC45 曾被记为 `tests/test_prospective_series.py:188/195`（该两行实为 oversized-seed 与 largest-valid-seed 用例），正确锚点 `tests/test_prospective.py:188/195`；AC49 曾被记为 `tests/test_prospective_series.py:117`（实为生成器代码用例），正确锚点 `tests/test_series_report.py:117`。该段还引用过一个仓库里不存在的滚动训练测试文件（缺 `test_` 前缀），真实文件是 `tests/test_rolling_training.py`。本轮另发现两处文件级错引：`/api/pairs` 的 H 级证据实际在 `tests/test_app.py`（`test_real_train_over_local_http`），不存在独立的组合生成 HTTP 文件；AC23 的限额口径来自 `docs/backtest_limits.md` 而非用例。
 - **band 4 的行号错锚 3 处**：AC68/AC69/AC70 曾被记到 `tests/test_recovery.py:142/75/155/133/249/259/274`，该文件这几行讲的是隔离标记、真实发布与恢复副本/WAL；三条的正确锚点集中在 `tests/test_prospective_settlement.py`（见上表）。
@@ -165,14 +165,16 @@
 3. 存在性核验：27 个被引用证据文件全部存在（`wc -l` 逐一打印），其中 `prototype/check_budget_edges.cjs` 仅 3 行（据此判定它不是一次可回归的用例）。
 4. 行号—用例名核验（node 脚本回读每个 `file:line` 并向上找最近的 `def test_`/`test(` 声明）：54 个锚点全部落在真实测试声明上，输出逐条读取；其中 `tests/test_prospective_series.py:117`、`:188`、`:195`、`tests/test_recovery.py:75/142/155/133/249/259/274` 的用例名与其被声称的 AC 语义不符，触发上面两条错锚更正。
 5. 第二轮锚点补验：`tests/test_prospective.py:93/108/188/195`、`tests/test_backtest.py:78/104`、`tests/test_series_report.py:132`、`tests/test_prospective_settlement.py:75/105/352/414/504/599/619`、`tests/test_app.py:463/625/668`、`tests/test_research_decisions.py:97/115`、`tests/test_tax_unit_gate.py:38`、`tests/test_generation_replay.py:57` 全部命中真实用例名。
-6. 零覆盖核验（本会话 grep 计数）：来源隔离四个函数名 `tests/` 命中 0（唯一命中为 `tests/test_data_connection_view.cjs:26` 的 `{records:[]}` 替身）；作业族 `retry_of` 命中 0；`包含未中奖及罕见大奖`/`prize-expectation-label` 命中 0；主库写失败关键字命中 0；`tests/*.cjs` 中 `409` 命中 1 个文件；`not eligible`/"不计为合格"命中 0；`auto_adopt`/"自动采用"/`accept_suggestion` 命中 0；"500"与 `replicas` 同行命中 0。
+6. 零覆盖核验（本会话 grep 计数；AC03 一处在同日补测后已失效，保留为核对过程记录）：来源隔离四个函数名 `tests/` 命中 0（唯一命中为 `tests/test_data_connection_view.cjs:26` 的 `{records:[]}` 替身）；作业族 `retry_of` 命中 0；`包含未中奖及罕见大奖`/`prize-expectation-label` 命中 0；主库写失败关键字命中 0；`tests/*.cjs` 中 `409` 命中 1 个文件；`not eligible`/"不计为合格"命中 0；`auto_adopt`/"自动采用"/`accept_suggestion` 命中 0；"500"与 `replicas` 同行命中 0。
 7. AC31 假阳性排除：`tests/` 内 15 处"样本不足"命中全部位于 `tests/test_research_decisions.py` 的 `limitations` 字段赋值，逐条读取上下文后确认与证据等级不自动升级无关。
 8. 限额口径核验：读取 `docs/backtest_limits.md` 全文，确认"副本数最多 10 个""目标期 × 副本总量最多 100 组"。
 
 ## 下一步（按性价比排序）
 
-1. 补 AC03 来源隔离与 AC11 作业重试——两条是"实现有、用例零"的硬缺口，各一条 U/H 用例即可转为部分/已验收。
+1. 补 AC11 作业重试——"实现有、用例零"的硬缺口只剩这一条（AC03 已于同日补 `tests/test_source_quarantine.py` 闭合）。
 2. 补 AC31/AC36/AC71 的界面分支：同一形状（提示文案 + 反向不冒称），可一个 C 级用例覆盖三条。
 3. 就 AC23 的 500 副本与限额 10 冲突向产品侧取得裁定，再决定补测口径。
 4. 备份恢复异常路径（主库写失败注入，AC33）与 AC77 的截止串联。
 5. Windows 干净环境安装与真机登录启动（影响第一类系统性缺口，需用户在场执行）。
+
+9. AC03 补测后的重跑记录：`python -m unittest -v tests.test_source_quarantine` 为 7 项通过（约 3.0 秒）；与 `tests.test_snapshots` 同批 17 项通过（约 7.1 秒）。变异检验两次：把 `dlt/official.py:108` 的 `_retain_invalid_payload` 调用去掉并改写提示，7 项中 3 failures + 2 errors；把 `dlt/snapshots.py:195` 的 `if existing and existing != expected:` 冲突校验短路为 `if False:`，7 项中 1 failure（正是幂等与冲突理由那条）。两次运行后产品文件均逐字节复原（`restored identical` 为 True，`git diff --numstat` 对两文件为空）。另实测 `sourceQuarantinePanel`／`source-quarantine-panel` 在 `tests/` 命中 0，`tests/test_official_source.py` 不存在——即面板渲染与独立 HTTP 文件均为缺口而非既有证据。
