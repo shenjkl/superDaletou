@@ -20,7 +20,7 @@ PASSWORD = 'synthetic-long-test-password'
 
 
 def ledger(database):
-    output = {'requests': [], 'fences': [], 'retries': [], 'candidates': []}
+    output = {'requests': [], 'fences': [], 'retries': [], 'candidates': [], 'restored': []}
     with closing(sqlite3.connect(database)) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'source_write_requests' in tables:
@@ -40,17 +40,25 @@ def ledger(database):
                                  for key, retry_of, operation in db.execute(
                 'SELECT request_key,retry_of,operation FROM source_write_retries ORDER BY rowid')]
     directory = Path(database).resolve().parent / 'restore'
-    for candidate in sorted(directory.glob('candidate*.sqlite')) if directory.is_dir() else []:
-        entry = {'name': candidate.name, 'size': candidate.stat().st_size, 'quarantined': False, 'receipts': []}
-        with closing(sqlite3.connect(candidate.as_uri() + '?mode=ro', uri=True)) as db:
-            names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if 'recovery_quarantine' in names:
-                entry['quarantined'] = bool(db.execute('SELECT count(*) FROM recovery_quarantine').fetchone()[0])
-            if 'recovery_write_receipts' in names:
-                entry['receipts'] = [{'request_key': key, 'operation': operation, 'request_sha256': digest}
-                                     for key, operation, digest in db.execute(
-                    'SELECT request_key,operation,request_sha256 FROM recovery_write_receipts ORDER BY rowid')]
-        output['candidates'].append(entry)
+
+    def inspect(paths):
+        entries = []
+        for file in paths:
+            entry = {'name': file.name, 'size': file.stat().st_size, 'quarantined': False, 'receipts': []}
+            with closing(sqlite3.connect(file.as_uri() + '?mode=ro', uri=True)) as db:
+                names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if 'recovery_quarantine' in names:
+                    entry['quarantined'] = bool(db.execute('SELECT count(*) FROM recovery_quarantine').fetchone()[0])
+                if 'recovery_write_receipts' in names:
+                    entry['receipts'] = [{'request_key': key, 'operation': operation, 'request_sha256': digest}
+                                         for key, operation, digest in db.execute(
+                        'SELECT request_key,operation,request_sha256 FROM recovery_write_receipts ORDER BY rowid')]
+            entries.append(entry)
+        return entries
+
+    if directory.is_dir():
+        output['candidates'] = inspect(sorted(directory.glob('candidate*.sqlite')))
+        output['restored'] = inspect(sorted(directory.glob('restored*.sqlite')))
     return output
 
 
