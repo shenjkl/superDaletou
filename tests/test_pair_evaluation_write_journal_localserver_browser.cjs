@@ -15,7 +15,7 @@ const python = process.env.DLT_PYTHON || path.join(repository, '.venv', 'Scripts
 const tempRoot = process.env.DLT_BROWSER_TEST_ROOT;
 const seedScript = path.join(__dirname, 'seed_pair_evaluation_browser.py');
 
-test('Chrome recovers pair creation, model selection, and evaluation writes through the product UI', {
+test('Chrome recovers pair creation, model selection, and evaluation writes through the product UI, and one parked status query never blocks its own cleanup', {
   skip: !browser || !tempRoot || !fs.existsSync(python),
   timeout: 300000,
 }, async () => {
@@ -45,6 +45,9 @@ test('Chrome recovers pair creation, model selection, and evaluation writes thro
   let dropOperation;
   let resolvePaused;
   const postCounts = { pair_create: 0, selection_decision: 0, evaluation: 0 };
+  let statusQueries = 0;
+  let parkStatusKey = null;
+  let heldStatus = null;
   mark('LocalServer startup');
   const stopServer = async proc => {
     if (!proc || proc.exitCode !== null) return;
@@ -169,6 +172,12 @@ test('Chrome recovers pair creation, model selection, and evaluation writes thro
           resolve(params); return;
         }
       }
+      if (params.request.method === 'GET' && url.includes('/api/pair-evaluation-writes')) {
+        statusQueries++;
+        if (parkStatusKey && new URL(url).searchParams.get('key') === parkStatusKey && !heldStatus) {
+          heldStatus = params; return;
+        }
+      }
       connection.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
     });
     await connection.send('Fetch.enable', { patterns: [
@@ -219,7 +228,7 @@ test('Chrome recovers pair creation, model selection, and evaluation writes thro
     };
     const journalSelector = entry => '#pair-evaluation-journal [data-pair-eval=\"dismiss\"][data-request=\"' + entry.request_key + '\"]';
     const statusFor = (operation, key) => evaluate("fetch('/api/pair-evaluation-writes?'+new URLSearchParams({operation:" + JSON.stringify(operation) + ",key:" + JSON.stringify(key) + "}),{credentials:'same-origin'}).then(async r=>({status:r.status,data:await r.json()}))");
-    const recoverAfterRestart = async (entry, operation) => {
+    const recoverAfterRestart = async (entry, operation, { parkCleanup = false } = {}) => {
       const priorPid = serverProcess.pid;
       await stopServer(serverProcess); await startServer();
       assert.notEqual(serverProcess.pid, priorPid, 'LocalServer was not restarted');
@@ -232,7 +241,42 @@ test('Chrome recovers pair creation, model selection, and evaluation writes thro
       assert.equal(receipt.status, 200, JSON.stringify(receipt.data));
       assert.equal(receipt.data.write.status, 'accepted');
       assert.equal(receipt.data.write.request_key, entry.request_key);
-      await evaluate('window.confirm=()=>true;document.querySelector(' + selector + ').click()');
+      if (parkCleanup) {
+        mark('park the product status query for ' + operation);
+        await connection.send('Fetch.enable', { patterns: [
+          { urlPattern: origin + '/api/pairs*', requestStage: 'Response' },
+          { urlPattern: origin + '/api/model-selection-decisions*', requestStage: 'Response' },
+          { urlPattern: origin + '/api/evaluations*', requestStage: 'Response' },
+          { urlPattern: origin + '/api/pair-evaluation-writes*', requestStage: 'Request' },
+        ] });
+        for (let i = 0; i < 300 && !statusQueries; i++) await new Promise(resolve => setTimeout(resolve, 100));
+        assert.ok(statusQueries > 0, `the product never polled the pair evaluation status route on its own loop: ${serverOutput}`);
+        const parkedQueries = statusQueries;
+        parkStatusKey = entry.request_key;
+        for (let i = 0; i < 300 && !heldStatus; i++) await new Promise(resolve => setTimeout(resolve, 100));
+        assert.ok(heldStatus, 'the product read-only status query was never parked');
+        const peekToast = () => evaluate("(() => { const t = document.getElementById('toast'); return t && !t.hidden ? t.textContent : ''; })()");
+        await evaluate("(() => { const t = document.getElementById('toast'); if (t) { t.hidden = true; t.textContent = ''; } window.confirm = () => true; return 1; })()");
+        const clicked = await evaluate('(() => { const b = document.querySelector(' + selector + '); if (!b) return false; b.click(); return true; })()');
+        assert.equal(clicked, true, 'the product never offered the accepted write for cleanup');
+        let refused = null;
+        for (let i = 0; i < 80 && !refused; i++) {
+          const toast = await peekToast();
+          if (/正在其他页面/.test(toast)) { refused = toast; break; }
+          if (!await idbEntry(operation, entry.request_key)) break;
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        assert.equal(refused, null, `the page refused its own cleanup while its read-only status query was in flight: "${refused}"`);
+        assert.equal(postCounts[operation], 1, 'a parked read-only query provoked a resend of the accepted write');
+        assert.ok(statusQueries > parkedQueries, 'the cleanup never reached the pair evaluation status route of its own');
+        await connection.send('Fetch.continueRequest', { requestId: heldStatus.requestId });
+        parkStatusKey = null; heldStatus = null;
+        for (let i = 0; i < 40; i++) await new Promise(resolve => setTimeout(resolve, 100));
+        assert.equal(await idbEntry(operation, entry.request_key), null,
+          'the released read-only query resurrected the local copy the operator had just cleared');
+      } else {
+        await evaluate('window.confirm=()=>true;document.querySelector(' + selector + ').click()');
+      }
       await waitFor("(async()=>{const r=indexedDB.open('dlt-pair-evaluation-journal',1);return await new Promise((resolve,reject)=>{r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,q=db.transaction('writes','readonly').objectStore('writes').get(" + JSON.stringify(entry.request_key) + ");q.onsuccess=()=>{db.close();resolve(!q.result)};q.onerror=()=>{db.close();reject(q.error)}}})})()",
         operation + ' verified IndexedDB copy was not cleaned through the product UI');
     };
@@ -241,7 +285,7 @@ test('Chrome recovers pair creation, model selection, and evaluation writes thro
     const pairEntry = await submitAndDrop('pair_create', "document.querySelector('#live-generation-form').requestSubmit()");
     const pairKey = pairEntry.request_key;
     assert.equal(postCounts.pair_create, 1);
-    await recoverAfterRestart(pairEntry, 'pair_create');
+    await recoverAfterRestart(pairEntry, 'pair_create', { parkCleanup: true });
     const pairRead = await evaluate("fetch('/api/pairs?key='+encodeURIComponent(" + JSON.stringify(pairKey) + "),{credentials:'same-origin'}).then(r=>r.json())");
     assert.equal(pairRead.request.artifact_id, metadata.artifact_id);
     assert.equal(pairRead.pair.model_artifact_id, metadata.artifact_id);

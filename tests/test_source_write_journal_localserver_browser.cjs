@@ -284,11 +284,12 @@ test('real Chrome restores a lost source-review response after LocalServer proce
         request.onsuccess=()=>{const db=request.result,tx=db.transaction('writes','readonly'),get=tx.objectStore('writes').getAll();
           get.onsuccess=()=>{db.close();resolve(get.result)};get.onerror=()=>{db.close();reject(get.error)}};
       })}))()`);
-      if (submitted.entries.length === 1 && submitted.entries[0].phase === 'submitted') break;
+      if (submitted.entries.length === 1 && ['submitted', 'accepted'].includes(submitted.entries[0].phase)) break;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     assert.equal(submitted.entries.length, 1, 'product form did not persist the request in browser storage');
-    assert.equal(submitted.entries[0].phase, 'submitted');
+    assert.ok(['submitted', 'accepted'].includes(submitted.entries[0].phase),
+      `the lost response must leave the copy pending or reconciled by the product itself, saw ${submitted.entries[0].phase}`);
     assert.match(submitted.error, /fetch|network|连接/i);
     const { createHash } = require('node:crypto');
     const documentSha256 = createHash('sha256').update(documentBytes).digest('hex');
