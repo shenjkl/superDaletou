@@ -14,7 +14,7 @@ const chrome = [process.env.CHROME_PATH,
 const python = process.env.DLT_PYTHON || path.join(repo, '.tmp', 'python312-full', 'python.exe');
 const testRoot = process.env.DLT_BROWSER_TEST_ROOT;
 
-test('draw review recovers the accepted write after response loss and LocalServer restart', {
+test('draw review recovers the accepted write after response loss and LocalServer restart, and one parked status query never blocks its own cleanup', {
   skip: !chrome || !testRoot || !fs.existsSync(python), timeout: 180000,
 }, async () => {
   const root = path.resolve(testRoot);
@@ -83,7 +83,11 @@ test('draw review recovers the accepted write after response loss and LocalServe
     const c=await connect(page.webSocketDebuggerUrl); pageSocket=c.socket; await c.send('Runtime.enable');
     const evaluate=async expression=>{const r=await c.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw new Error(r.result?.exception?.description||r.exceptionDetails.text);return r.result.value;};
     let drop=false,postCount=0,resolveDrop; const dropped=new Promise(resolve=>{resolveDrop=resolve;});
+    let statusCount=0,holdNextStatus=false,heldStatus=null;
     pageSocket.addEventListener('message',async event=>{const m=JSON.parse(event.data);if(m.method!=='Fetch.requestPaused')return;const p=m.params;
+      if(p.request.method==='GET'&&p.request.url.includes('/api/paper-results/write-status')){statusCount++;
+        if(holdNextStatus&&!heldStatus){holdNextStatus=false;heldStatus=p;return;}
+        c.send('Fetch.continueRequest',{requestId:p.requestId}).catch(()=>{});return;}
       if(p.request.method==='POST'&&p.request.url.includes('/api/draw-conflicts/resolve')){postCount++;if(drop&&p.responseStatusCode===200){drop=false;resolveDrop(p);return;}}
       c.send('Fetch.continueRequest',{requestId:p.requestId}).catch(()=>{});
     });
@@ -111,7 +115,35 @@ test('draw review recovers the accepted write after response loss and LocalServe
     assert.notEqual(status.write.result.recalculations.exp.group_id,originalGroup);
     const history=await evaluate("fetch('/api/experiment-history?key=exp',{credentials:'same-origin'}).then(r=>r.json())");
     assert.equal(history.history.publications.length,2);assert.equal(history.history.publications[0].group_id,originalGroup);assert.equal(history.history.publications[1].previous_group,originalGroup);assert.equal(postCount,1);
-    await evaluate(`window.confirm=()=>true;document.querySelector('#paper-write-journal [data-paper-write="dismiss"][data-request="${request.request_key}"]').click()`);
+    await c.send('Fetch.enable',{patterns:[{urlPattern:`${origin}/api/draw-conflicts/resolve*`,requestStage:'Response'},
+      {urlPattern:`${origin}/api/paper-results/write-status*`,requestStage:'Request'}]});
+    for(let i=0;i<200&&!statusCount;i++)await new Promise(r=>setTimeout(r,100));
+    assert.ok(statusCount>0,`the product never polled the paper write status route on its own loop: ${serverLog}`);
+    const parkedQueries=statusCount;
+    holdNextStatus=true;
+    for(let i=0;i<200&&!heldStatus;i++)await new Promise(r=>setTimeout(r,100));
+    assert.ok(heldStatus,'the product read-only status query was never parked');
+    const readJournal=()=>evaluate(`new Promise((resolve,reject)=>{const r=indexedDB.open('dlt-paper-write-journal',1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const d=r.result,t=d.transaction('writes','readonly'),q=t.objectStore('writes').getAll();q.onsuccess=()=>{d.close();resolve(q.result)};q.onerror=()=>reject(q.error)}})`);
+    const peekToast=()=>evaluate("(()=>{const t=document.getElementById('toast');return t&&!t.hidden?t.textContent:''})()");
+    await evaluate("(()=>{const t=document.getElementById('toast');if(t){t.hidden=true;t.textContent='';}window.confirm=()=>true;return 1})()");
+    const clicked=await evaluate(`(()=>{const b=document.querySelector('#paper-write-journal [data-paper-write="dismiss"][data-request="${request.request_key}"]');if(!b)return false;b.click();return true})()`);
+    assert.equal(clicked,true,'the product never offered the accepted paper write for cleanup');
+    let refused=null,cleaned;
+    for(let i=0;i<80;i++){
+      const toast=await peekToast();
+      if(/正在其他页面/.test(toast)){refused=toast;break;}
+      cleaned=(await readJournal()).find(x=>x.request_key===request.request_key);
+      if(!cleaned)break;
+      await new Promise(r=>setTimeout(r,100));
+    }
+    assert.equal(refused,null,`the page refused its own cleanup while its read-only status query was in flight: "${refused}"`);
+    assert.equal(cleaned,undefined,'the accepted paper write survived cleanup although only a read-only query was parked');
+    assert.equal(postCount,1,'a parked read-only query provoked a resend of the accepted write');
+    assert.ok(statusCount>parkedQueries,'the cleanup never reached the status route of its own');
+    await c.send('Fetch.continueRequest',{requestId:heldStatus.requestId});
+    for(let i=0;i<40;i++)await new Promise(r=>setTimeout(r,100));
+    assert.equal((await readJournal()).find(x=>x.request_key===request.request_key),undefined,
+      'the released read-only query resurrected the local copy the operator had just cleared');
     let remaining;for(let i=0;i<100;i++){remaining=await evaluate(`new Promise((resolve,reject)=>{const r=indexedDB.open('dlt-paper-write-journal',1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const d=r.result,t=d.transaction('writes','readonly'),q=t.objectStore('writes').getAll();q.onsuccess=()=>{d.close();resolve(q.result)};q.onerror=()=>reject(q.error)}})`);if(!remaining.length)break;await new Promise(r=>setTimeout(r,100));}assert.equal(remaining.length,0);
     const version=await(await fetch(`http://127.0.0.1:${devtoolsPort}/json/version`)).json();const bc=await connect(version.webSocketDebuggerUrl);browserSocket=bc.socket;await bc.send('Browser.close');
     await new Promise(resolve=>{const timer=setTimeout(()=>{if(chromeProc.exitCode===null)chromeProc.kill();resolve();},8000);chromeProc.once('exit',()=>{clearTimeout(timer);resolve();});});
