@@ -25,7 +25,7 @@ from dlt import settlement as settlement_module
 LEGACY_FORMAT = 'dlt-paper-settlement-replay-v1'
 FORMAT = 'dlt-paper-settlement-replay-v2'
 MAX_BYTES = 4 * 1024 * 1024
-MAX_REPLICAS = 100
+MAX_REPLICAS = 500
 MAX_TICKETS = 10000
 HASH = re.compile(r'[0-9a-f]{64}')
 ASSUMPTIONS = {'alternatives': 'separate_no_other_same_issue_winnings',

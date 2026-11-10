@@ -27,9 +27,9 @@
 
 | 判定 | 条数 | AC |
 |---|---:|---|
-| 已验收 | 52 | 03 04 05 07 08 09 10 11 12 14 16 17 20 21 22 26 27 28 29 30 31 33 35 37 38 39 41 42 43 45 46 49 50 51 52 53 54 55 56 57 59 60 62 63 66 68 69 70 76 77 78 79 |
-| 部分验收 | 27 | 01 02 06 13 15 18 19 23 24 25 32 34 36 40 44 47 48 58 61 64 65 67 71 72 73 74 75 |
-| 未验收 | 0 | 本轮把 51、59、62、66、77 从部分验收移入已验收：前四条补齐“新增更晚奖期不替换旧包”“否定结果草稿不自动登记/不声明独立验证”“三类导出覆盖范围对照”“截止后资料齐备仍不能补成合格前瞻”的时序或边界对照；77 增加真实 `LocalServer` 下“已封止请求查询 + 关联重试仍受截止约束”的 H 级链路。上一轮 31 与 35 的改判、33 的移入记录保持不变 |
+| 已验收 | 53 | 03 04 05 07 08 09 10 11 12 14 16 17 20 21 22 23 26 27 28 29 30 31 33 35 37 38 39 41 42 43 45 46 49 50 51 52 53 54 55 56 57 59 60 62 63 66 68 69 70 76 77 78 79 |
+| 部分验收 | 26 | 01 02 06 13 15 18 19 24 25 32 34 36 40 44 47 48 58 61 64 65 67 71 72 73 74 75 |
+| 未验收 | 0 | 本轮把 23、51、59、62、66、77 从部分验收移入已验收：AC23 按产品裁定把副本上限提升到 PRD 的 500，并用 500 副本聚合用例证明只形成一个奖期值；其余五条补齐“新增更晚奖期不替换旧包”“否定结果草稿不自动登记/不声明独立验证”“三类导出覆盖范围对照”“截止后资料齐备仍不能补成合格前瞻”“已封止请求查询 + 关联重试仍受截止约束”的时序或边界对照。上一轮 31 与 35 的改判、33 的移入记录保持不变 |
 | 证据不可核验 | 0 | 本轮未把任何 AC 判为该级；但 AC73 的"真实 Chrome 八页离线"台账叙述属此类，已在行内注明 |
 
 ## AC01—AC20
@@ -63,7 +63,7 @@
 |---|---|---|---|---|---|
 | AC21 | 为历史目标期运行全流程 / 读取数据 / 特征、预处理、训练、生成均不得读取目标或未来期；仅严格时点重放还须证明输入当时可获得，否则标记历史重建 | `tests/test_models.py:74` 与 `:84`（严格重放要求当时可得）；历史重建标记由 `dlt/backtest.py:68` 硬性要求且 `tests/test_backtest.py` 全程按此运行 | U | 已验收 | 边界：回测入口恒为 `historical_reconstruction`，所以"严格重放被拒"这一分支不能在回测入口被验收，只能在模型侧（现有做法）。若要入口级证据，需先解除硬编码或补入口用例 |
 | AC22 | 多次尝试且某期失败 / 查看报告 / 全部尝试及失败/排除可见，保留评估不混用 | `tests/test_holdout_audit.py:37` `test_detects_training_generation_and_historical_backtest_without_conflating_ranges`、`:54` `test_failed_attempt_and_corrupt_record_are_conservatively_reported`；`tests/test_backtest.py:104` | U | 已验收 | 报告页呈现为 V 级 |
-| AC23 | 同期开奖500副本 / 汇总 / 按预定聚合形成一个奖期值，不将500视为独立样本量，也不由此推定跨期统计独立 | `tests/test_backtest.py:78` `test_rolling_all_methods_and_per_period_aggregation`（`:79` 逐副本求算术平均）、`tests/test_series_report.py:46` 仅计独立奖期、`:72` 先平均替代副本再跨期 | U | 部分验收 | 两处问题：①本会话实测"500 副本"量级在回测用例命中 0，最大只测到 3 副本；②`docs/backtest_limits.md` 与 `tests/test_backtest.py:52` 的 `max_replicas:10` 与 PRD 的 500 相冲突。补：按 PRD 量级（或先修正 PRD/限额）跑一次聚合与"不当作独立样本量"断言 |
+| AC23 | 同期开奖500副本 / 汇总 / 按预定聚合形成一个奖期值，不将500视为独立样本量，也不由此推定跨期统计独立 | 按产品裁定把默认限额提升到 PRD 口径：`dlt/backtest_limits.py:8` 的 `max_replicas=500`、`:9` 的 `max_target_replica_pairs=500`，前端系列表单副本上限同步为 500，`dlt/app.py` 的固定实验/系列接口、`dlt/prospective_series.py`、`dlt/paper_replay.py`、`prototype/fixed-experiment-journal.js` 均改为 500。本轮新增 `tests/test_backtest.py:89` 的 `test_five_hundred_replicas_form_one_period_value_not_five_hundred_samples`：同一目标期 500 个不同副本全部完成，`planned_periods` 与 `complete_periods` 均为 1、`len(periods)` 为 1，期值严格等于 500 个差额的算术平均，`descriptive_mean_fraction` 复用该期值而不是按 500 个独立样本重算；501 个副本在资源校验处被拒。既有 `tests/test_series_report.py:46`（只计独立奖期）与 `:72`（先平均替代副本再跨期）继续覆盖跨期汇总。`docs/backtest_limits.md` 与 `docs/historical_backtest.md` 的 10/100 旧口径已同步为 500/500 | U | 已验收 | 500 副本只形成一个奖期值，不充作 500 个独立样本；跨期独立性仍由 R44/AC49 的协议与缺口规则约束。限额按 PRD 生效但未做目标硬件性能标定；PRD 静态基线中的 9 方法×500 副本历史实验未在本轮重跑 |
 | AC24 | 从候选进入草稿 / 返回、复核、保存 / 参数与全部子注不变，刷新重启可恢复正式记录 | C 级 `tests/test_pair_evaluation_write_journal_localserver_browser.cjs`（真实表单生成草稿、丢响应、LocalServer 进程重启后从 IndexedDB 找回）；H 级 `tests/test_app.py:704` 与 `:720`（`/api/pairs` 丢响应后按 key 重开仍同一记录） | C | 部分验收 | "返回后参数与全部子注不变"这条编辑器状态保持无断言。补：C 级用例在草稿→返回→重进后逐项比对子注 |
 | AC25 | 已过截止或截止无法核验 / 提交 / 不计为合格前瞻，保留异常原因 | `tests/test_prospective.py:188` `test_deadline_equality_rejected_and_no_partial_freeze`（已过/等于截止均拒） | U | 部分验收 | 本会话实测 `not eligible`／"不计为合格"在 `tests/*.py` 命中 0，即"保留异常原因"未断言（实现见 `dlt/prospective.py:738`）。补：断言拒绝原因落库且可查 |
 | AC26 | 一个包内多注中奖且有多个替代包 / 计算 / 各包分别汇总奖金和按适用税费单位计算税额，不跨替代场景合并 | `tests/test_settlement.py:27` `test_tax_applies_to_combined_portfolio_not_each_ticket` | U | 已验收 | — |
@@ -151,7 +151,7 @@
 - **AC11 初判"未验收"，同日已闭合为已验收**：作业族 `retry_of` 当时零命中；新增 `tests/test_job_retry.py`（6 项，含一条真实 `LocalServer` H 级）后，AC54 中"作业族仍零用例"的限定已删除。
 - **band 3 的行号错锚 2 处与文件名错引 1 处**：AC45 曾被记为 `tests/test_prospective_series.py:188/195`（该两行实为 oversized-seed 与 largest-valid-seed 用例），正确锚点 `tests/test_prospective.py:188/195`；AC49 曾被记为 `tests/test_prospective_series.py:117`（实为生成器代码用例），正确锚点 `tests/test_series_report.py:117`。该段还引用过一个仓库里不存在的滚动训练测试文件（缺 `test_` 前缀），真实文件是 `tests/test_rolling_training.py`。本轮另发现两处文件级错引：`/api/pairs` 的 H 级证据实际在 `tests/test_app.py`（`test_real_train_over_local_http`），不存在独立的组合生成 HTTP 文件；AC23 的限额口径来自 `docs/backtest_limits.md` 而非用例。
 - **band 4 的行号错锚 3 处**：AC68/AC69/AC70 曾被记到 `tests/test_recovery.py:142/75/155/133/249/259/274`，该文件这几行讲的是隔离标记、真实发布与恢复副本/WAL；三条的正确锚点集中在 `tests/test_prospective_settlement.py`（见上表）。
-- **AC23 与限额矛盾**：PRD 写"500 副本"，`docs/backtest_limits.md` 与 `tests/test_backtest.py:52` 的上限是 10。需产品侧决定是改 PRD 还是改限额，再谈验收。
+- **AC23 限额口径已按产品裁定解决**：PRD 的“同期开奖500副本”保留，`dlt/backtest_limits.py` 的默认值已由副本 10／组合 100 提升为 500／500，`docs/backtest_limits.md`、`docs/historical_backtest.md`、前端系列表单与各接口上限同步；`tests/test_backtest.py:89` 用 500 个不同副本验证只形成一个奖期值，501 个在资源校验处被拒。
 - **AC21/AC43/AC56 的入口性限制**：`dlt/backtest.py:68` 硬性要求历史回测使用 `historical_reconstruction`，导致"严格时点重放被拒"永远不能在回测入口被验收；现有证据在模型层，属可接受但需知情的替代。
 - **台账滞后**：`IMPLEMENTATION_PLAN.md:695` 与 `:742`、`:746` 若干叙述落后于当前代码与用例（例如把人工观察写成浏览器用例）。本矩阵以仓库现状为准，不以台账叙述作为证据。
 - **提交号不作凭据**：本仓库仅约 60 个提交，多数断言来自初始发布 `bdf32a5`；某条 AC"在某个提交里被验收"不等于它今天仍可重跑，故本矩阵只列可定位的用例与实测结论。
@@ -165,9 +165,9 @@
 3. 存在性核验：27 个被引用证据文件全部存在（`wc -l` 逐一打印），其中 `prototype/check_budget_edges.cjs` 仅 3 行（据此判定它不是一次可回归的用例）。
 4. 行号—用例名核验（node 脚本回读每个 `file:line` 并向上找最近的 `def test_`/`test(` 声明）：54 个锚点全部落在真实测试声明上，输出逐条读取；其中 `tests/test_prospective_series.py:117`、`:188`、`:195`、`tests/test_recovery.py:75/142/155/133/249/259/274` 的用例名与其被声称的 AC 语义不符，触发上面两条错锚更正。
 5. 第二轮锚点补验：`tests/test_prospective.py:93/108/188/195`、`tests/test_backtest.py:78/104`、`tests/test_series_report.py:132`、`tests/test_prospective_settlement.py:75/105/352/414/504/599/619`、`tests/test_app.py:463/625/668`、`tests/test_research_decisions.py:97/115`、`tests/test_tax_unit_gate.py:38`、`tests/test_generation_replay.py:57` 全部命中真实用例名。
-6. 零覆盖核验（本会话 grep 计数；AC03 一处在同日补测后已失效，保留为核对过程记录）：来源隔离四个函数名 `tests/` 命中 0（唯一命中为 `tests/test_data_connection_view.cjs:26` 的 `{records:[]}` 替身）；作业族 `retry_of` 命中 0；`包含未中奖及罕见大奖`/`prize-expectation-label` 命中 0；主库写失败关键字命中 0；`tests/*.cjs` 中 `409` 命中 1 个文件；`not eligible`/"不计为合格"命中 0；`auto_adopt`/"自动采用"/`accept_suggestion` 命中 0；"500"与 `replicas` 同行命中 0。
+6. 零覆盖核验（本会话 grep 计数；AC03 一处在同日补测后已失效，保留为核对过程记录）：来源隔离四个函数名 `tests/` 命中 0（唯一命中为 `tests/test_data_connection_view.cjs:26` 的 `{records:[]}` 替身）；作业族 `retry_of` 命中 0；`包含未中奖及罕见大奖`/`prize-expectation-label` 命中 0；主库写失败关键字命中 0；`tests/*.cjs` 中 `409` 命中 1 个文件；`not eligible`/"不计为合格"命中 0；`auto_adopt`/"自动采用"/`accept_suggestion` 命中 0；"500"与 `replicas` 同行命中 0 这一计数已被同日 AC23 的 500 副本用例取代。
 7. AC31 假阳性排除：`tests/` 内 15 处"样本不足"命中全部位于 `tests/test_research_decisions.py` 的 `limitations` 字段赋值，逐条读取上下文后确认与证据等级不自动升级无关。
-8. 限额口径核验：读取 `docs/backtest_limits.md` 全文，确认"副本数最多 10 个""目标期 × 副本总量最多 100 组"。
+8. 限额口径核验与更新：旧文档曾确认“副本数最多 10 个”“目标期 × 副本总量最多 100 组”；按产品裁定后已改为 500／500，`docs/backtest_limits.md` 与 `tests/test_backtest.py:52` 的协议声明同步，新增 `tests/test_backtest.py:89` 的 500 副本聚合用例。
 9. AC03 补测后的重跑记录：`python -m unittest -v tests.test_source_quarantine` 为 7 项通过（约 3.0 秒）；与 `tests.test_snapshots` 同批 17 项通过（约 7.1 秒）。变异检验两次：把 `dlt/official.py:108` 的 `_retain_invalid_payload` 调用去掉并改写提示，7 项中 3 failures + 2 errors；把 `dlt/snapshots.py:195` 的 `if existing and existing != expected:` 冲突校验短路为 `if False:`，7 项中 1 failure（正是幂等与冲突理由那条）。两次运行后产品文件均逐字节复原（`restored identical` 为 True，`git diff --numstat` 对两文件为空）。另实测 `sourceQuarantinePanel`／`source-quarantine-panel` 在 `tests/` 命中 0，`tests/test_official_source.py` 不存在——即面板渲染与独立 HTTP 文件均为缺口而非既有证据。
 10. AC11 补测后的重跑记录：`python -m unittest -v tests.test_job_retry` 为 6 项通过（约 17.0 秒）；与 `tests.test_training_jobs`、`tests.test_backtest_jobs` 同批 20 项通过（约 32.2 秒）。变异检验五次，逐条单独施加：M1 `dlt/training_jobs.py:128` 的 `request['retry_of']=retry_of.strip()` 改为 `pass` → 5 项失败（含 H 级那条）；M2 `:177` 终态守卫 `if original[1] not in ('failed','cancelled'):` 短路为 `if False:` → 2 项失败；M3 `:183` 配置相等校验短路 → 2 项失败；M4/M5 对 `dlt/backtest_jobs.py:94`/`:100` 施加同样两处短路 → 各 2 项与 1 项失败，全部落在回测关联用例上。五次运行后两个产品文件均逐字节复原（`restored byte-identical: True`，`git diff --numstat` 对两文件为空）。另实测前端训练重试入口 `prototype/app.js:463` 在 `tests/*.cjs` 命中 0。
 - **AC33 的"主库写失败注入命中 0"本轮已闭合，闭合手段需要记录**：可用手段是实测出来的，不是推理出来的。本机 Python 3.12.10 + SQLite 3.49.1 下，`os.chmod(db, S_IREAD)` 与 `SetFileAttributesW(..., FILE_ATTRIBUTE_READONLY)` 都得到 `attempt to write a readonly database`；数据库文件被打开时改名失败（WinError 32），"只读且被移动"这条路不存在；对目录 `chmod` 无效，`icacls <dir> /deny` 虽能阻断回滚日志创建，但需外部进程、用户名含非 ASCII 且清理脆弱，弃用。最终采用的两条真实故障是"文件只读"与"`<db>-journal` 路径用目录占位"。同时留下一条方法学教训：这两条故障都落在事务的**首条写语句**上，因此把 `BEGIN IMMEDIATE` 去掉的产品变异初跑照样全绿；只有再补一条连接层"放行首条写、第二条写抛 `disk I/O error`"的故障缝，用例才真正具备区分事务边界的能力——而该缝又必须配合**内容确属新增**的数据，因为重复导入同一 bundled 文件时首条内容写是 `INSERT OR IGNORE` 空操作，变异同样杀不掉。
@@ -177,10 +177,12 @@
 
 14. 本轮（2026-11-06）新增 6 条 AC 证据并重跑：`tests/test_prospective.py` 由 15 项增至 19 项，全部通过（约 68.5 秒），新增 `:244` 新增更晚奖期不替换旧包、`:260` 本地时间等级对照、`:272` 截止后补资料仍不合格、`:292` 封止后关联重试仍受截止约束；`tests/test_research_decisions.py:83` 新假设草稿不登记、不声明独立验证通过（约 3.8 秒）；`tests/test_app.py:625` 在真实 `LocalServer` 上把“封止查询→关联重试→截止拒绝”串成 H 级链路，定向用例通过（10.1 秒）；`tests/test_paper_replay.py:61` 在一条用例内比对生成重放包、结算重放包与完整加密备份的格式、成员集合与备份自述边界，通过（2.9 秒）。合并复跑 `test_prospective` 与上述判断用例共 20 项通过（74.4 秒），`test_research_decisions` 全量 26 项通过（128.9 秒）。本轮不改任何产品代码，故未重跑 Python 全量回归；矩阵统计据此由 47/32/0 更新为 52/27/0，AC44 仍保留“界面 C 级等级标签”这一具体缺口。
 
+15. 本轮（2026-11-06）AC23 限额改动后的重跑：`tests/test_backtest.py:89` 的 500 副本用例单独通过（7.4 秒），同文件全量 7 项通过（7.8 秒）；`test_fixed_evaluation` 19 项通过（35.5 秒）、`test_prospective_series` 11 项通过（46.2 秒）、`test_paper_replay` 14 项通过（48.5 秒）。本轮改动了 `dlt/backtest_limits.py`、`dlt/app.py`、`dlt/prospective_series.py`、`dlt/paper_replay.py`、`dlt/fixed_evaluation.py`、`prototype/app.js`、`prototype/fixed-experiment-journal.js` 与四份限额文档；未重跑 Python 全量回归，未改方法数上限（仍为 5）。
+
 ## 下一步（按性价比排序）
 
-1. “实现有、用例零”的硬缺口已全部闭合（AC03 → `tests/test_source_quarantine.py`，AC11 → `tests/test_job_retry.py`，AC31/AC36/AC71 界面分支 → `tests/test_evidence_non_upgrade.py`、`tests/test_prize_expectation_view.cjs`、`tests/test_evidence_limit_copy_view.cjs` 及两个既有用例文件的追加项）。未验收已归零，剩余 27 条为部分验收；本轮新增关闭 AC51/59/62/66/77。
+1. “实现有、用例零”的硬缺口已全部闭合（AC03 → `tests/test_source_quarantine.py`，AC11 → `tests/test_job_retry.py`，AC31/AC36/AC71 界面分支 → `tests/test_evidence_non_upgrade.py`、`tests/test_prize_expectation_view.cjs`、`tests/test_evidence_limit_copy_view.cjs` 及两个既有用例文件的追加项）。未验收已归零，剩余 26 条为部分验收；本轮新增关闭 AC23/51/59/62/66/77。
 2. 上一轮列出的“把 AC03 隔离面板、AC35 反向不排名、AC36 悬浮与读屏、AC71 情景说明合并成一个真实 Chrome 面板文案用例族”本轮已完成（`tests/test_panel_copy_disclosure_localserver_browser.cjs` + `tests/seed_panel_copy_browser.py`），AC31/AC35 据此改判已验收。同一条最划算的路径现在剩下三件事：给 AC36 统一 `prototype/app.js:574`/`:1397` 两处缺失的 `aria-description` 并把悬浮断言铺到全部四个渲染点；给 AC71 补一条库侧假设字段（`dlt/scenarios.py:79/116`、`dlt/historical_scenarios.py:165/167`）穿过表单—HTTP—面板的链路用例；把该族的可见性判定（`VISUAL_COPY`）复用到仍无任何 C 级证据的 AC01/02/13/15/18/44/48/58/64/65/67/72/73/74/75，并加 AC34 那样的 600px 窄屏分支。前两项属产品改动，需要单独批准。
-3. 就 AC23 的 500 副本与限额 10 冲突向产品侧取得裁定，再决定补测口径。
+3. AC23 的 500 副本限额已按产品裁定落地（默认 500/500，回测、前瞻、系列、重放与前端同步），500 副本聚合成一个奖期值的用例已通过；后续只剩在目标硬件上标定 500 副本的实际耗时，以及是否把 PRD 静态基线中的 9 方法历史实验纳入当前“固定评估最多 5 方法”的上限，本轮未改方法数上限。
 4. 把主库写失败注入（`tests/test_write_failure.py` 的两条文件级故障与中途故障缝）逐族推广到其余 R52 写入入口，并与 AC77 的截止串联。
 5. Windows 干净环境安装与真机登录启动（影响第一类系统性缺口，需用户在场执行）。

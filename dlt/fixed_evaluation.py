@@ -211,8 +211,8 @@ def _validate_spec_methods(db, reservation_id, spec):
                  'front_count', 'back_count', 'max_tickets'))):
             raise EvaluationError('固定评估方法的副本、预算或结构不一致')
         total += len(protocol['targets'])*len(protocol['replicas'])
-    if total > 100:
-        raise EvaluationError('所有方法合计奖期与副本组合不能超过 100')
+    if total > DEFAULT_BACKTEST_LIMITS.max_replicas * len(spec['methods']):
+        raise EvaluationError('所有方法合计奖期与副本组合超过上限（每个方法最多 500 个副本）')
 
 
 def _write_request(operation, request):
@@ -473,8 +473,8 @@ class FixedEvaluations:
                 raise EvaluationError('方法标识或协议无效')
         if len({item['id'] for item in checked}) != len(checked):
             raise EvaluationError('方法标识不能重复')
-        if sum(len(x['protocol']['targets'])*len(x['protocol']['replicas']) for x in checked) > 100:
-            raise EvaluationError('所有方法合计奖期与副本组合不能超过 100')
+        if sum(len(x['protocol']['targets'])*len(x['protocol']['replicas']) for x in checked) > DEFAULT_BACKTEST_LIMITS.max_replicas * len(checked):
+            raise EvaluationError('所有方法合计奖期与副本组合超过上限（每个方法最多 500 个副本）')
         write_request = {'reservation_id': reservation_id, 'methods': checked,
                          'hypothesis': hypothesis.strip(), 'timeout': timeout, 'confirmed': True}
         if request_key is not None:

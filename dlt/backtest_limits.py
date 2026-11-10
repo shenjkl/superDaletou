@@ -5,8 +5,8 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class BacktestLimits:
     max_targets: int = 50
-    max_replicas: int = 10
-    max_target_replica_pairs: int = 100
+    max_replicas: int = 500
+    max_target_replica_pairs: int = 500
     min_history_periods: int = 12
     max_history_periods: int = 200
     timeout_seconds: tuple[int, int] = (1, 120)

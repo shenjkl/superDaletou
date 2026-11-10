@@ -1567,8 +1567,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/experiments':
                 protocol = body['protocol']
                 if (not isinstance(protocol, dict) or protocol.get('observation_issues') != [protocol.get('target_issue')]
-                        or not isinstance(protocol.get('replicas'), list) or not 1 <= len(protocol['replicas']) <= 100):
-                    raise ValueError('当前仅支持一个目标奖期和 1 至 100 个副本')
+                        or not isinstance(protocol.get('replicas'), list) or not 1 <= len(protocol['replicas']) <= 500):
+                    raise ValueError('当前仅支持一个目标奖期和 1 至 500 个副本')
                 required = body.get('require_intent', False)
                 if not isinstance(required, bool):
                     raise ValueError('准备记录参数无效')
@@ -1612,8 +1612,8 @@ class Handler(BaseHTTPRequestHandler):
                 protocol = body['protocol']
                 if (not isinstance(body.get('series_key'), str) or not body['series_key'].strip()
                         or not isinstance(protocol, dict) or not isinstance(protocol.get('replicas'), list)
-                        or not 1 <= len(protocol['replicas']) <= 100):
-                    raise ValueError('每期需要 1 至 100 个副本')
+                        or not 1 <= len(protocol['replicas']) <= 500):
+                    raise ValueError('每期需要 1 至 500 个副本')
                 required = body.get('require_intent', False)
                 if not isinstance(required, bool):
                     raise ValueError('准备记录参数无效')

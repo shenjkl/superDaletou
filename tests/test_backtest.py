@@ -49,7 +49,7 @@ def protocol(snapshot, method='hot'):
     return {'mode': 'historical_reconstruction', 'analysis': 'descriptive', 'aggregation': 'arithmetic_mean_v1',
             'selection_role': 'exploration', 'snapshot_id': snapshot, 'targets': ['26018', '26019', '26020'],
             'replicas': ['a', 'b', 'c'], 'seed': 42, 'history_periods': 12,
-            'limits': {'max_targets': 10, 'max_replicas': 10, 'max_history': 20}, 'candidate': candidate,
+            'limits': {'max_targets': 10, 'max_replicas': 500, 'max_history': 20}, 'candidate': candidate,
             'model': {'window': 3, 'validation_periods': 2,
                       'algorithm_version': ALGORITHM_VERSION.get(method),
                       'feature_schema_version': FEATURE_SCHEMA_VERSION,
@@ -85,6 +85,23 @@ class BacktestTests(unittest.TestCase):
                             self.assertNotIn(period['target']['issue'], item['artifact']['train_targets'])
                             self.assertNotIn(period['target']['issue'], item['artifact']['validation_targets'])
                 self.assertIn('not verified', result['evidence'])
+
+    def test_five_hundred_replicas_form_one_period_value_not_five_hundred_samples(self):
+        replicas = [f'r{i:03d}' for i in range(500)]
+        cfg = {**protocol(self.snapshot, 'random'), 'targets': ['26018'], 'replicas': replicas,
+               'limits': {'max_targets': 10, 'max_replicas': 500, 'max_history': 20}}
+        result = run_from_snapshot(self.path, cfg, scenarios(cfg['targets']))
+        self.assertEqual((result['planned_periods'], result['complete_periods']), (1, 1))
+        self.assertEqual(len(result['periods']), 1)
+        period = result['periods'][0]
+        self.assertEqual(len(period['replicas']), 500)
+        expected = sum((Fraction(item['difference_yuan']) for item in period['replicas']), Fraction(0)) / 500
+        self.assertEqual(Fraction(*period['mean_difference_fraction']), expected)
+        self.assertEqual(result['descriptive_mean_fraction'], period['mean_difference_fraction'])
+        self.assertEqual(result['completeness'], 'complete')
+        with self.assertRaisesRegex(BacktestError, 'resource limits'):
+            run_from_snapshot(self.path, {**cfg, 'replicas': replicas+['r500']},
+                              scenarios(cfg['targets']))
 
     def test_target_and_future_outcomes_cannot_change_candidate_or_fit(self):
         cfg = protocol(self.snapshot, 'tree')

@@ -64,7 +64,7 @@
     function valid(entry){
       if(!entry||entry.version!==1||!uuidPattern.test(entry.request_key||'')||!phases.has(entry.phase)||
          (entry.retry_of!==null&&!uuidPattern.test(entry.retry_of||''))||!entry.protocol||typeof entry.protocol!=='object'||
-         Array.isArray(entry.protocol)||entry.protocol.replicas?.length>100||
+         Array.isArray(entry.protocol)||entry.protocol.replicas?.length>500||
          (entry.operation!==undefined&&!['fixed_period','series_create'].includes(entry.operation))||
          (entry.series_key!==undefined&&entry.series_key!==null&&
            (typeof entry.series_key!=='string'||!entry.series_key.trim()||entry.series_key.length>128))||

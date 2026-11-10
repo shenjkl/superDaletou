@@ -335,7 +335,7 @@ class SeriesRepository:
                 or any(not isinstance(x, str) or not re.fullmatch(r'\d{5}', x) for x in issues)
                 or len(set(issues)) != len(issues)):
             raise RegistrationError('distinct explicit observation issues required')
-        if (not isinstance(replicas, list) or not 1 <= len(replicas) <= 100
+        if (not isinstance(replicas, list) or not 1 <= len(replicas) <= 500
                 or any(not isinstance(x, str) or not x.strip() or len(x) > 80 for x in replicas)
                 or len(set(replicas)) != len(replicas)):
             raise RegistrationError('distinct fixed replica identifiers required')
