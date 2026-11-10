@@ -9,13 +9,17 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 
 from dlt.candidates import _canonical
+from dlt.encrypted_backup import MAGIC, create_encrypted_snapshot
+from dlt.generation_replay import build_generation_replay
 from dlt.paper_replay import PaperReplayError, _clean_rule, build_paper_replay, verify_paper_replay
+from dlt.recovery import protect_private_directory
 from dlt.app import Handler
 from dlt.prospective_settlement import PaperResults
 from test_settlement import fixture as settlement_fixture
@@ -53,6 +57,34 @@ class PaperReplayTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(self.path.read_bytes()).hexdigest(), before)
         for key in bundle['payouts']:
             self.assertRegex(key, r'^g\d+$')
+
+    def test_generation_paper_and_full_backup_exports_have_distinct_scopes(self):
+        generation = build_generation_replay(self.path, 'pair-1')
+        paper = build_paper_replay(self.path, 'exp', clock=lambda: self.now)
+        protect_private_directory(self.path.parent)
+        directory = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        self.addCleanup(directory.cleanup)
+        protect_private_directory(directory.name)
+        destination = Path(directory.name)/'full-backup.dltbak'
+        backup = create_encrypted_snapshot(self.path, destination, 'synthetic-long-test-password')
+        self.assertEqual(generation['format'], 'dlt-generation-replay-v2')
+        self.assertEqual(paper['format'], 'dlt-paper-settlement-replay-v2')
+        self.assertEqual(backup['format'], 'dlt-encrypted-sqlite-v1')
+        generation_keys, paper_keys = set(generation), set(paper)
+        self.assertTrue({'config', 'history', 'candidate', 'control'} <= generation_keys)
+        self.assertFalse({'payouts', 'replicas', 'assumptions', 'mean_difference_fraction',
+                          'source_hashes'} & generation_keys)
+        self.assertTrue({'draw', 'rule', 'payouts', 'assumptions', 'replicas',
+                         'mean_difference_fraction', 'source_hashes'} <= paper_keys)
+        self.assertFalse({'config', 'history', 'candidate', 'control',
+                          'model_scores', 'model_training'} & paper_keys)
+        self.assertFalse({'tables', 'database', 'restore', 'full_ledger'} & (generation_keys | paper_keys))
+        self.assertTrue(destination.read_bytes().startswith(MAGIC))
+        self.assertFalse(_canonical(generation).startswith(b'SQLite format 3\x00'))
+        self.assertFalse(_canonical(paper).startswith(b'SQLite format 3\x00'))
+        limitations = ' '.join(backup['limitations']).lower()
+        self.assertIn('contains original user data', limitations)
+        self.assertIn('not a sanitized export or complete restore certification', limitations)
 
     def test_calculator_version_mismatch_is_explicit_not_a_false_version_match(self):
         bundle = build_paper_replay(self.path, 'exp', clock=lambda: self.now)

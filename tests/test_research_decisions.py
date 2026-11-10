@@ -80,6 +80,28 @@ class ResearchDecisionTests(unittest.TestCase):
         self.assertEqual(check['counts']['research_decisions'], 1)
         self.assertEqual(check['counts']['research_hypothesis_drafts'], 1)
 
+    def test_draft_does_not_register_or_claim_independent_validation(self):
+        context = self.decisions.context('series', '11111111-1111-4111-8111-111111111111')
+        self.decisions.save('judgment', kind='series', key='11111111-1111-4111-8111-111111111111',
+                            choice='finish', reason='否定结果，结束本版假设', limitations='样本不足',
+                            evidence_sha256=context['evidence_sha256'])
+        with closing(sqlite3.connect(self.path)) as db:
+            before = tuple(db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+                           for table in ('fixed_experiments', 'series_periods'))
+        draft = self.decisions.draft('draft-only', decision_key='judgment', hypothesis='新的研究假设')
+        self.assertEqual(draft['status'], 'draft_not_preregistered')
+        self.assertEqual(draft['decision_key'], 'judgment')
+        self.assertNotIn('independent', json.dumps(draft, ensure_ascii=False).lower())
+        self.assertEqual(self.decisions.list('series', '11111111-1111-4111-8111-111111111111')[0]
+                         ['record']['request']['choice'], 'finish')
+        with closing(sqlite3.connect(self.path)) as db:
+            after = tuple(db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+                          for table in ('fixed_experiments', 'series_periods'))
+            self.assertEqual(after, before)
+            self.assertEqual(db.execute('SELECT count(*) FROM research_hypothesis_drafts').fetchone()[0], 1)
+        with self.assertRaises(KeyError):
+            self.repo.get('draft-only')
+
     def test_idempotency_and_tamper_fail_closed(self):
         context = self.decisions.context('series', '11111111-1111-4111-8111-111111111111')
         self.save(context=context)

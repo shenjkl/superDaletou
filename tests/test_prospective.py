@@ -1,6 +1,6 @@
 from contextlib import closing
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -240,6 +240,68 @@ class ProspectiveTests(unittest.TestCase):
             with self.assertRaises(RegistrationError):
                 self.repo.record_source_review(kind='rule', source_url=url, document=b'synthetic',
                                                extracted={'fixture': True}, reviewer_note='local fixture', confirmed=True)
+
+    def test_later_unrelated_issue_does_not_replace_or_invalidate_fixed_experiment(self):
+        frozen = self.repo.freeze('exp', self.protocol)
+        pairs_before = [PairRepository(self.path).get(key) for key in ('pair-1', 'pair-2')]
+        later = deepcopy(self.source)
+        later['value']['list'].append({
+            'lotteryGameNum': '85', 'lotteryDrawNum': '26018',
+            'lotteryDrawTime': (date.fromisoformat(self.calendar['draw_date'])+timedelta(days=1)).isoformat(),
+            'lotteryDrawResult': '06 07 08 09 10 03 04', 'prizeLevelList': []})
+        SnapshotStore(self.path).import_official(json.dumps(later).encode(), 'later synthetic fixture',
+                                                  self.now.isoformat())
+        self.assertEqual(self.repo.get('exp'), frozen)
+        state = self.repo.inspect('exp')
+        self.assertEqual(state['status'], 'locally_attested')
+        self.assertEqual(state['effective_calendar']['draw_date'], self.calendar['draw_date'])
+        self.assertEqual([PairRepository(self.path).get(key) for key in ('pair-1', 'pair-2')], pairs_before)
+
+    def test_local_time_evidence_is_labeled_not_certified_and_third_party_is_rejected(self):
+        local = self.repo.freeze('local-exp', self.protocol)
+        self.assertEqual(local['status'], 'locally_attested')
+        self.assertIn('not independently certified', local['time_evidence'])
+        self.assertEqual(self.repo.inspect('local-exp')['reason'],
+                         'source and timestamp are not independently authenticated')
+        with self.assertRaisesRegex(RegistrationError, 'local time evidence'):
+            self.repo.freeze('third-party-exp', {**self.protocol, 'time_assurance': 'third_party'})
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute(
+                "SELECT count(*) FROM fixed_experiments WHERE request_key='third-party-exp'").fetchone()[0], 0)
+
+    def test_materials_reviewed_after_official_deadline_cannot_become_eligible(self):
+        self.now = self.deadline + timedelta(hours=2)
+        rule = complete_current_rule(fixture()['rule'])
+        rule['version'] = self.config['rule_version']
+        rule['applicable_issues'] = ['26017']
+        rule['source'] = 'https://www.sporttery.cn/synthetic-test'
+        calendar_id = self.review('calendar', self.calendar)
+        rule_id = self.review('rule', rule)
+        tax_id = self.review('tax', {'tax': rule['tax'], 'applicable_issues': ['26017']})
+        late_protocol = {**self.protocol, 'calendar_review_id': calendar_id,
+                         'rule_review_id': rule_id, 'tax_review_id': tax_id}
+        with self.assertRaisesRegex(RegistrationError, 'deadline'):
+            self.repo.freeze('late-material-exp', late_protocol)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute(
+                "SELECT count(*) FROM fixed_experiments WHERE request_key='late-material-exp'").fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT count(*) FROM reviewed_sources').fetchone()[0], 6)
+        self.assertEqual(PairRepository(self.path).inspect('pair-1')['status'], 'research_draft')
+        self.assertEqual(PairRepository(self.path).inspect('pair-2')['status'], 'research_draft')
+
+    def test_fenced_request_is_not_committed_and_retry_after_deadline_is_rejected(self):
+        intent = self.repo.prepare_write('late-original', self.protocol)
+        self.repo.fence_write('late-original', intent['request_sha256'])
+        self.assertEqual(self.repo.write_status('late-original', intent['request_sha256'])['status'], 'fenced')
+        retry = self.repo.prepare_write('late-retry', self.protocol, retry_of='late-original')
+        self.now = self.deadline + timedelta(hours=2)
+        with self.assertRaisesRegex(RegistrationError, 'deadline'):
+            self.repo.freeze('late-retry', self.protocol, require_intent=True)
+        self.assertEqual(self.repo.write_status('late-retry', retry['request_sha256'])['status'], 'unknown')
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute(
+                "SELECT count(*) FROM fixed_experiments WHERE request_key IN ('late-original','late-retry')"
+            ).fetchone()[0], 0)
 
     def test_source_conflicts_mark_frozen_experiment_for_review(self):
         self.repo.freeze('exp', self.protocol)

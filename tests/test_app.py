@@ -622,6 +622,31 @@ class AppTests(unittest.TestCase):
         self.assertEqual((status, json.loads(result)['write']['status']), (200, 'fenced'))
         self.assertEqual(self.write('/api/experiments', {**pending, 'require_intent': True})[0], 400)
 
+        # AC77: after the fenced request is confirmed never committed, a linked
+        # retry is still bound by the registration deadline; a protocol whose
+        # internal deadline has already passed cannot become eligible evidence.
+        late_protocol = {**protocol, 'hypothesis': 'pending synthetic test',
+                         'internal_deadline': (datetime.now(timezone.utc)-timedelta(hours=1)).isoformat()}
+        status, _, prepared = self.write('/api/experiments/prepare', {
+            'request_key': 'http-late', 'protocol': late_protocol, 'retry_of': 'http-pending'})
+        self.assertEqual(status, 200, prepared)
+        late_digest = json.loads(prepared)['intent']['request_sha256']
+        status, _, state = self.request(
+            'GET', '/api/experiments/write-status?request_key=http-late&request_sha256='+late_digest,
+            headers={'Cookie': self.cookie})
+        self.assertEqual((status, json.loads(state)['write']['status']), (200, 'unknown'))
+        status, _, rejected = self.write('/api/experiments', {
+            'request_key': 'http-late', 'protocol': late_protocol, 'require_intent': True})
+        self.assertEqual(status, 400, rejected)
+        self.assertIn('deadline', json.loads(rejected)['error'])
+        with closing(sqlite3.connect(self.path)) as db:
+            late_count = db.execute("SELECT count(*) FROM fixed_experiments WHERE request_key='http-late'").fetchone()[0]
+        self.assertEqual(late_count, 0)
+        status, _, state = self.request(
+            'GET', '/api/experiments/write-status?request_key=http-late&request_sha256='+late_digest,
+            headers={'Cookie': self.cookie})
+        self.assertEqual((status, json.loads(state)['write']['status']), (200, 'unknown'))
+
         # Exercise the same SQLite commit/fence boundary through concurrent HTTP requests.
         racing = {'request_key': 'http-race', 'protocol': {**protocol, 'hypothesis': 'concurrent HTTP test'}}
         status, _, prepared = self.write('/api/experiments/prepare', racing)
