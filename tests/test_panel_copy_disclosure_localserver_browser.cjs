@@ -23,7 +23,9 @@ const tempRoot = process.env.DLT_BROWSER_TEST_ROOT;
 // AC18 additionally freezes the exact-versus-simulated split: the offline recalculation is
 // combinatorial and must stay in exact language, while the live Monte Carlo panels must disclose
 // their sample count, seed and interval method. AC65 reads the compare response inside the page
-// and requires every budget/cost/balance cell to match that data.
+// and requires every budget/cost/balance cell to match that data. The same representative copy is
+// re-checked at a 600px viewport (below the 680px mobile breakpoint that stows the sidebar
+// off-canvas), so the disclosures cannot hide behind the narrow-screen reflow.
 const HINT = '包含未中奖及罕见大奖';
 const HINTED = '理论平均奖金（税前）';
 const OFFLINE_DISCLOSURE = '条形统一使用 0—100% 刻度；整期盈利指税后总奖金超过该方案实际成本。投入不同的方案不作收益排名。';
@@ -623,6 +625,50 @@ test('real Chrome renders the disclosure copy AC31, AC35, AC36, AC71 and AC03 ju
     assert.ok(spend.notice.includes(rankingCopy), `the comparison panel lost its non-ranking copy: ${spend.notice}`);
     await readCopy(evaluateJson, '#cross-portfolio-result', '区间只表示模拟抽样误差，不用于显著性判断',
       'AC65 interval-not-significance copy');
+
+    // ---- narrow-viewport branch: the same disclosure copy must stay visible and hit-tested at
+    // 600px, where the 680px CSS breakpoint stows the sidebar off-canvas and reflows every panel ----
+    mark('600px narrow viewport');
+    await send('Emulation.setDeviceMetricsOverride', { width: 600, height: 900, deviceScaleFactor: 1, mobile: false });
+    // The 680px breakpoint hides the sidebar through a delayed visibility transition, so wait for
+    // the reflow to settle instead of sampling it the instant the override applies.
+    await waitFor('the 680px mobile breakpoint to settle at 600px',
+      `(() => {const menu=document.querySelector('#menu-button');const sidebar=document.querySelector('#sidebar');
+        return window.innerWidth===600&&menu&&getComputedStyle(menu).display==='grid'
+          &&sidebar&&getComputedStyle(sidebar).visibility==='hidden'})()`);
+    const narrowLayout = await evaluateJson(`(() => {const menu=document.querySelector('#menu-button');
+      const sidebar=document.querySelector('#sidebar');
+      return JSON.stringify({width:window.innerWidth,
+        menuDisplayed:menu?getComputedStyle(menu).display:'missing',
+        sidebarVisibility:sidebar?getComputedStyle(sidebar).visibility:'missing'})})()`);
+    assert.equal(narrowLayout.width, 600, 'the emulated narrow viewport did not apply');
+    assert.equal(narrowLayout.menuDisplayed, 'grid', '600px did not activate the 680px mobile breakpoint');
+    assert.equal(narrowLayout.sidebarVisibility, 'hidden', 'the sidebar is not stowed off-canvas at 600px');
+    for (const [selector, needle, label] of [
+      ['#cross-portfolio-result', '区间只表示模拟抽样误差，不用于显著性判断', 'AC65 narrow non-significance copy'],
+      ['#cross-portfolio-result', `情景假设：${SCENARIO_ASSUMPTION}`, 'AC71 narrow scenario assumption'],
+    ]) await readCopy(evaluateJson, selector, needle, label);
+
+    await evaluate("location.hash='#data';1");
+    await waitFor('the narrow quarantine panel', "document.querySelector('[aria-current=\"page\"]')?.getAttribute('href')==='#data'"
+      + "&&Boolean(document.querySelector('#source-quarantine-panel tbody tr'))");
+    await readCopy(evaluateJson, '#source-quarantine-panel', QUARANTINE_HEAD, 'AC03 narrow quarantine scope copy');
+
+    await evaluate("location.hash='#evidence';1");
+    await waitFor('the narrow evidence content', "document.querySelector('[aria-current=\"page\"]')?.getAttribute('href')==='#evidence'"
+      + "&&Boolean(document.querySelector('#live-evidence'))");
+    await readCopy(evaluateJson, '#live-evidence', EVIDENCE_DISCLOSURE, 'AC31 narrow evidence copy');
+
+    await evaluate("location.hash='#overview';1");
+    await waitFor('the narrow overview content', "document.querySelector('[aria-current=\"page\"]')?.getAttribute('href')==='#overview'"
+      + "&&Boolean(document.querySelector('#live-overview'))");
+    // Entering the overview resets its cached data, and only the three second refresh loop repaints
+    // the loaded panels, so wait for the disclosure to actually arrive before hit-testing it.
+    await waitFor('the narrow overview non-upgrade notice', "document.querySelector('#live-overview')?.textContent.includes("
+      + JSON.stringify(OVERVIEW_DISCLOSURE) + ')');
+    await readCopy(evaluateJson, '#live-overview', OVERVIEW_DISCLOSURE, 'AC31 narrow overview copy');
+    await send('Emulation.clearDeviceMetricsOverride');
+    note('narrow 600px copy re-checked');
 
     const ledger = () => {
       const result = spawnSync(python, [path.join(__dirname, 'seed_panel_copy_browser.py'), dataDirectory, '--verify'], {
