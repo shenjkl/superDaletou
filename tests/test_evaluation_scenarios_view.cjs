@@ -96,7 +96,7 @@ function entry(key, issue, status = 'research_draft') {
     net_quantiles_yuan: {p05: '-4', p50: '-4', p95: '1'}};
   return {request_key: key, status,
     request: {scenario: {source_dependency: {snapshot_id: 'a'.repeat(64), issue}}, samples: 1000, seed: 7},
-    result: {pair_sha256: 'pair-hash', scenario: {source_issue: issue},
+    result: {pair_sha256: 'pair-hash', scenario: {source_issue: issue, adjustment_assumption: '固定公布单注奖金；不重算新增中奖者分奖或限额；无其他同期开奖中奖收入'},
       sampling: {samples: 1000, seed: 7}, portfolios: {candidate: item, control: item}}};
 }
 
@@ -197,15 +197,17 @@ test('computed and compared results tip the mean prize column and still disclaim
   const c = setup();
   c.backend.liveEval = entry('one', '26122');
   const result = c.liveEvaluationResult();
-  assert.match(result, new RegExp(`<span title="${TIP}" tabindex="0" aria-description="${TIP}">${MEAN_LABEL}</span>`));
+  assert.match(result, new RegExp(`<span class="prize-expectation-label" title="${TIP}" tabindex="0" aria-description="${TIP}">${MEAN_LABEL}</span>`));
   assert.match(result, /计税单位为同一人、同一期、同一游戏/);
   assert.match(result, /固定奖金与税费条件均为研究假设/);
+  assert.match(result, /data-scenario-assumption>情景假设：固定公布单注奖金/);
   assert.doesNotMatch(result, /官方预测|预测下一期/);
   c.backend.evalCompareKeys = ['one', 'two'];
   c.backend.liveEvalHistory = [entry('one', '26123'), entry('two', '26122')];
   c.backend.evalCompareReady = true;
   const compared = c.liveScenarioComparison();
-  assert.match(compared, new RegExp(`<span title="${TIP}" tabindex="0">${MEAN_LABEL}</span>`));
+  assert.match(compared, new RegExp(`<span class="prize-expectation-label" title="${TIP}" tabindex="0" aria-description="${TIP}">${MEAN_LABEL}</span>`));
   assert.match(compared, /不能用于推断未来收益，也不对情景或方案排名/);
+  assert.match(compared, /data-scenario-assumptions>情景假设：固定公布单注奖金/);
   assert.doesNotMatch(compared, /官方预测|预测下一期/);
 });

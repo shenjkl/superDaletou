@@ -17,7 +17,8 @@ from dlt.pair_repository import PairRepository
 from dlt.recovery import protect_private_directory
 from dlt.snapshots import SnapshotStore
 
-PAIR_KEY = 'panel-copy-browser-pair'
+PAIR_KEY = 'panel-a-browser-pair'
+PAIR_KEY_2 = 'panel-b-browser-pair'
 BAD_NUMBERS = '01 02 03 04 36 01 02'
 
 
@@ -61,7 +62,8 @@ def ledger(database):
     output = {}
     with closing(sqlite3.connect(database)) as db:
         output['snapshots'] = db.execute('SELECT count(*) FROM snapshots').fetchone()[0]
-        output['pairs'] = db.execute('SELECT count(*) FROM draft_pairs WHERE request_key=?', (PAIR_KEY,)).fetchone()[0]
+        output['pairs'] = db.execute('SELECT count(*) FROM draft_pairs WHERE request_key IN (?,?)',
+                            (PAIR_KEY, PAIR_KEY_2)).fetchone()[0]
         row = db.execute('SELECT id,source,observed_at,raw_sha256,reason,length(raw_payload) FROM source_quarantine '
                          'ORDER BY recorded_at DESC,id DESC LIMIT 1').fetchone()
         output['quarantine'] = None if row is None else {
@@ -93,6 +95,8 @@ def main():
               'score_temperature': 1.0}
     PairRepository(database).save_draft(PAIR_KEY, config, history_first_issue=first_issue,
                                         history_cutoff_issue=cutoff)
+    PairRepository(database).save_draft(PAIR_KEY_2, {**config, 'seed': 43},
+                                        history_first_issue=first_issue, history_cutoff_issue=cutoff)
     payload = rejected_payload()
     rejected = False
     try:
@@ -104,7 +108,8 @@ def main():
     record = ledger(database)['quarantine']
     if record is None or hashlib.sha256(payload).hexdigest() != record['raw_sha256']:
         raise RuntimeError(f'quarantine fixture missing or mismatched: {record}')
-    print(json.dumps({'snapshot_id': snapshot, 'pair_key': PAIR_KEY, 'target_issue': config['target_issue'],
+    print(json.dumps({'snapshot_id': snapshot, 'pair_key': PAIR_KEY, 'pair_key_2': PAIR_KEY_2,
+                      'target_issue': config['target_issue'],
                       'history_first_issue': first_issue, 'history_cutoff_issue': cutoff,
                       'quarantine': record}, ensure_ascii=False))
 

@@ -76,8 +76,8 @@ test('the calculated result table tips the mean prize column once and charts no 
 
 test('a cross-portfolio comparison tips the same column once on a single table', () => {
   const html = crossContext().crossPortfolioResult();
-  assert.match(html, new RegExp(`<span title="${TIP}" tabindex="0">${LABEL}</span>`));
-  assert.equal(count(html, TIP), 1);
+  assert.match(html, new RegExp(`<span class="prize-expectation-label" title="${TIP}" tabindex="0" aria-description="${TIP}">${LABEL}</span>`));
+  assert.equal(count(html, 'class="prize-expectation-label"'), 1);
   assert.equal(count(html, '<table'), 1);
   assert.doesNotMatch(html, /<svg|<canvas|<img/);
   assert.doesNotMatch(html, /probability-fill/);

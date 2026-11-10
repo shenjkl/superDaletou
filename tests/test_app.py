@@ -140,7 +140,10 @@ class AppTests(unittest.TestCase):
                 'request_key': request_key, 'pair_key': pair_key, 'scenario_snapshot_id': snapshot,
                 'scenario_issue': '26123', 'samples': 1000, 'seed': 7})
             self.assertEqual(status, 200, payload)
-            self.assertEqual(json.loads(payload)['status'], 'research_draft')
+            body = json.loads(payload)
+            self.assertEqual(body['status'], 'research_draft')
+            self.assertEqual(body['result']['scenario']['adjustment_assumption'],
+                             '固定公布单注奖金；不重算新增中奖者分奖或限额；无其他同期开奖中奖收入')
 
         status, _, payload = self.request('GET', '/api/evaluations/comparison-options',
                                           headers={'Cookie': self.cookie})

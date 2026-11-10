@@ -36,6 +36,7 @@ const SCENARIO_NOTICE = '使用历史公布奖金或自定义奖金作为固定�
 const NOT_PREDICTION = '此计算不是下一期奖金预测。';
 const DRAFT_NOTICE = '草稿不是前瞻实验，也不是购买建议。';
 const EVALUATION_RANKING = '固定奖金与税费条件均为研究假设，不用于方案收益排名。';
+const SCENARIO_ASSUMPTION = '固定公布单注奖金；不重算新增中奖者分奖或限额；无其他同期开奖中奖收入';
 // AC71 forbids presenting any of this as the official forecast for the target issue.
 const FORBIDDEN = '官方预测';
 
@@ -129,7 +130,8 @@ test('real Chrome renders the disclosure copy AC31, AC35, AC36, AC71 and AC03 ju
     assert.equal(seeded.status, 0, `could not seed the panel copy database: ${seeded.stderr}`);
     const fixture = JSON.parse(seeded.stdout.trim().split(/\r?\n/).at(-1));
     assert.match(fixture.quarantine.reason, /^invalid number combination: \d{5}$/, 'quarantine fixture lost its machine reason');
-    assert.equal(fixture.pair_key, 'panel-copy-browser-pair');
+    assert.equal(fixture.pair_key, 'panel-a-browser-pair');
+  assert.equal(fixture.pair_key_2, 'panel-b-browser-pair');
     mark('server startup');
     fs.writeFileSync(registryState, JSON.stringify({ exists: false, entry: null, writes: 0, blind: false, blind_observe: false }));
     const port = await new Promise((resolve, reject) => {
@@ -442,9 +444,123 @@ test('real Chrome renders the disclosure copy AC31, AC35, AC36, AC71 and AC03 ju
       .filter(cell => /Infinity|NaN|∞/.test(cell));
     assert.deepEqual(evaluationCells, [], `the evaluation ranked with a divide-by-zero value: ${JSON.stringify(evaluationCells)}`);
     await readCopy(evaluateJson, '#live-eval-result', EVALUATION_RANKING, 'AC35 evaluation non-ranking copy');
+    await readCopy(evaluateJson, '#live-eval-result', `情景假设：${SCENARIO_ASSUMPTION}`, 'AC71 library scenario assumption');
+    const assumption = await evaluateJson(`(() => {const node=document.querySelector('#live-eval-result [data-scenario-assumption]');
+      return JSON.stringify({text:node?.textContent.trim()||null})})()`);
+    assert.equal(assumption.text, `情景假设：${SCENARIO_ASSUMPTION}`,
+      'the evaluation panel did not render the library adjustment assumption verbatim');
     const evaluationHintNodes = await accessibilityOf(`#live-eval-result [title="${HINT}"]`);
     assert.ok(evaluationHintNodes.some(node => node.description === HINT),
       `the live evaluation table exposes no accessible hint: ${JSON.stringify(evaluationHintNodes).slice(0, 600)}`);
+
+    mark('second scenario for the AC36 comparison panel');
+    const second = await evaluateJson(`(() => {const form=document.querySelector('#live-evaluation-form');
+      const source=form.querySelector('[name=scenario]'),current=source.value;
+      const wanted=[...source.options].map(option=>option.value)
+        .find(value=>/^[0-9a-f]{64}\\|\\d{5}$/.test(value)&&value!==current);
+      if(!wanted)return JSON.stringify({ready:false,options:[...source.options].map(option=>option.value)});
+      source.value=wanted;
+      form.querySelector('[name=samples]').value='1000';
+      form.querySelector('[name=samples]').dispatchEvent(new Event('input',{bubbles:true}));
+      source.dispatchEvent(new Event('change',{bubbles:true}));
+      return JSON.stringify({ready:true,valid:form.checkValidity(),source:wanted})})()`);
+    assert.equal(second.ready, true, `the seeded snapshot offers no second historical scenario: ${JSON.stringify(second)}`);
+    assert.equal(second.valid, true, `the second product evaluation form is invalid: ${JSON.stringify(second)}`);
+    await click('#live-evaluation-form button[type="submit"]', 'evaluate the second scenario');
+    await waitFor('two evaluated scenarios', "document.querySelectorAll('[data-compare-evaluation]').length>=2"
+      + "&&Boolean(document.querySelector('#live-eval-result table tbody tr'))");
+    await evaluate(`(() => {const details=document.querySelector('#live-eval-history details');if(details)details.open=true;
+      const inputs=[...document.querySelectorAll('[data-compare-evaluation]')].slice(0,2);
+      for(const input of inputs){if(!input.checked)input.click();}
+      const button=document.querySelector('[data-action="compare-evaluations"]');if(button)button.click();
+      return inputs.length})()`);
+    await waitFor('the scenario comparison table', "Boolean(document.querySelector('#live-eval-comparison .prize-expectation-label'))");
+    const comparison = await evaluateJson(`(() => {const root=document.querySelector('#live-eval-comparison');
+      const label=root.querySelector('.prize-expectation-label');const note=root.querySelector('[data-scenario-assumptions]');
+      return JSON.stringify({text:label?.textContent.trim()||null,title:label?.getAttribute('title')||null,
+        aria:label?.getAttribute('aria-description')||null,tabindex:label?.getAttribute('tabindex')||null,
+        labels:root.querySelectorAll('.prize-expectation-label').length,tables:root.querySelectorAll('table').length,
+        assumptions:note?.textContent.trim()||null})})()`);
+    assert.equal(comparison.text, HINTED, 'the comparison panel put the hint on the wrong column');
+    assert.equal(comparison.title, HINT, 'the comparison column lost its hover hint');
+    assert.equal(comparison.aria, HINT, 'the comparison column hides its hint from screen readers');
+    assert.equal(comparison.tabindex, '0', 'the comparison hint is not focusable');
+    assert.equal(comparison.labels, 1, 'the comparison panel repeated the hint label');
+    assert.equal(comparison.tables, 1, 'the comparison panel drew more than one table');
+    assert.match(comparison.assumptions || '', new RegExp(SCENARIO_ASSUMPTION),
+      'the comparison panel did not render the library adjustment assumption');
+    await readCopy(evaluateJson, '#live-eval-comparison', `情景假设：${SCENARIO_ASSUMPTION}`,
+      'AC71 comparison scenario assumption');
+    const comparisonHintNodes = await accessibilityOf('#live-eval-comparison .prize-expectation-label');
+    assert.ok(comparisonHintNodes.some(node => node.description === HINT),
+      `the comparison table exposes no accessible hint: ${JSON.stringify(comparisonHintNodes).slice(0, 600)}`);
+
+    mark('second pair for the AC36 saved-portfolio comparison');
+    await evaluate("location.hash='#generation';1");
+    await waitFor('the second saved draft action',
+      `Boolean(document.querySelector('[data-action="load-saved-pair"][data-pair-key="${fixture.pair_key_2}"]'))`);
+    await click(`[data-action="load-saved-pair"][data-pair-key="${fixture.pair_key_2}"]`, 'load the second saved draft');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await waitFor('the second saved draft scenario form', "Boolean(document.querySelector('#live-evaluation-form'))");
+    const secondPair = await evaluateJson(`(() => {const form=document.querySelector('#live-evaluation-form');
+      const source=form.querySelector('[name=scenario]');
+      const wanted=${JSON.stringify(`${fixture.snapshot_id}|${fixture.history_cutoff_issue}`)};
+      if(![...source.options].some(option=>option.value===wanted))return JSON.stringify({ready:false,
+        options:[...source.options].map(option=>option.value)});
+      source.value=wanted;
+      form.querySelector('[name=samples]').value='1000';
+      form.querySelector('[name=samples]').dispatchEvent(new Event('input',{bubbles:true}));
+      source.dispatchEvent(new Event('change',{bubbles:true}));
+      return JSON.stringify({ready:true,valid:form.checkValidity()})})()`);
+    assert.equal(secondPair.ready, true, `the second draft has no seeded scenario: ${JSON.stringify(secondPair)}`);
+    assert.equal(secondPair.valid, true, `the second draft evaluation form is invalid: ${JSON.stringify(secondPair)}`);
+    await click('#live-evaluation-form button[type="submit"]', 'evaluate the second saved draft');
+    await waitFor('the second saved draft evaluation',
+      "document.querySelectorAll('[data-compare-evaluation]').length>=1"
+      + "&&Boolean(document.querySelector('#live-eval-result [data-scenario-assumption]'))");
+    await evaluate("location.hash='#comparison';1");
+    await waitFor('the saved-portfolio options', "document.querySelectorAll('[data-cross-evaluation]').length>=3");
+    await evaluate("(() => {const details=document.querySelector('#cross-portfolio-panel details');if(details)details.open=true;return 1})()");
+    const chosen = await evaluateJson(`(() => {const inputs=[...document.querySelectorAll('[data-cross-evaluation]')];
+      const wanted=${JSON.stringify([fixture.pair_key.slice(0, 8), fixture.pair_key_2.slice(0, 8)])};
+      const picked=wanted.map(prefix=>inputs.find(input=>{const text=input.closest('label')?.textContent||'';
+        return text.includes('草稿 '+prefix)&&text.includes('历史第 26123 期')}));
+      if(picked.some(input=>!input))return JSON.stringify({ready:false,
+        labels:inputs.map(input=>(input.closest('label')?.textContent||'').replace(/\\s+/g,' ').slice(0,140))});
+      return JSON.stringify({ready:true,keys:picked.map(input=>input.dataset.crossEvaluation)})})()`);
+    assert.equal(chosen.ready, true, `the cross-portfolio options lost a saved draft: ${JSON.stringify(chosen)}`);
+    assert.equal(chosen.keys.length, 2, 'the saved-portfolio comparison did not find two distinct drafts');
+    for (const key of chosen.keys) {
+      await click(`[data-cross-evaluation="${key}"]`, `select saved evaluation ${key}`);
+    }
+    await waitFor('two saved evaluations selected',
+      "document.querySelectorAll('[data-cross-evaluation]:checked').length===2");
+    const compareButton = await evaluateJson(`(() => {const button=document.querySelector('[data-action="cross-compare"]');
+      return JSON.stringify({present:!!button,disabled:button?.disabled??null})})()`);
+    assert.equal(compareButton.present, true, 'the saved-portfolio compare button disappeared');
+    assert.equal(compareButton.disabled, false, 'the saved-portfolio compare button stayed disabled');
+    await click('[data-action="cross-compare"]', 'compare saved portfolios');
+    await waitFor('the saved-portfolio comparison table',
+      "Boolean(document.querySelector('#cross-portfolio-result .prize-expectation-label'))");
+    const cross = await evaluateJson(`(() => {const root=document.querySelector('#cross-portfolio-result');
+      const label=root.querySelector('.prize-expectation-label'),note=root.querySelector('[data-scenario-assumption]');
+      return JSON.stringify({text:label?.textContent.trim()||null,title:label?.getAttribute('title')||null,
+        aria:label?.getAttribute('aria-description')||null,tabindex:label?.getAttribute('tabindex')||null,
+        labels:root.querySelectorAll('.prize-expectation-label').length,tables:root.querySelectorAll('table').length,
+        assumptions:note?.textContent.trim()||null})})()`);
+    assert.equal(cross.text, HINTED, 'the saved-portfolio panel put the hint on the wrong column');
+    assert.equal(cross.title, HINT, 'the saved-portfolio column lost its hover hint');
+    assert.equal(cross.aria, HINT, 'the saved-portfolio column hides its hint from screen readers');
+    assert.equal(cross.tabindex, '0', 'the saved-portfolio hint is not focusable');
+    assert.equal(cross.labels, 1, 'the saved-portfolio panel repeated the hint label');
+    assert.equal(cross.tables, 1, 'the saved-portfolio panel drew more than one table');
+    assert.match(cross.assumptions || '', new RegExp(SCENARIO_ASSUMPTION),
+      'the saved-portfolio panel did not render the library adjustment assumption');
+    await readCopy(evaluateJson, '#cross-portfolio-result', `情景假设：${SCENARIO_ASSUMPTION}`,
+      'AC71 saved-portfolio scenario assumption');
+    const crossHintNodes = await accessibilityOf('#cross-portfolio-result .prize-expectation-label');
+    assert.ok(crossHintNodes.some(node => node.description === HINT),
+      `the saved-portfolio table exposes no accessible hint: ${JSON.stringify(crossHintNodes).slice(0, 600)}`);
 
     const ledger = () => {
       const result = spawnSync(python, [path.join(__dirname, 'seed_panel_copy_browser.py'), dataDirectory, '--verify'], {
@@ -456,7 +572,7 @@ test('real Chrome renders the disclosure copy AC31, AC35, AC36, AC71 and AC03 ju
     const after = ledger();
     assert.equal(after.quarantine.reason, fixture.quarantine.reason, 'rendering the quarantine panel changed the retained record');
     assert.equal(after.quarantine.raw_sha256, fixture.quarantine.raw_sha256, 'the quarantined payload changed during the pass');
-    assert.equal(after.pairs, 1, 'the saved draft the panel read is no longer a single row');
+    assert.equal(after.pairs, 2, 'the saved drafts the panel read are no longer two rows');
     assert.equal(after.snapshots, 1, 'reading the quarantine panel created or lost a usable snapshot');
     note(`ledger ${JSON.stringify({ quarantines: after.quarantine ? 1 : 0, pairs: after.pairs, snapshots: after.snapshots })}`);
   } catch (error) {
