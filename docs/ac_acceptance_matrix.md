@@ -177,7 +177,7 @@
 
 14. 本轮（2026-11-06）新增 6 条 AC 证据并重跑：`tests/test_prospective.py` 由 15 项增至 19 项，全部通过（约 68.5 秒），新增 `:244` 新增更晚奖期不替换旧包、`:260` 本地时间等级对照、`:272` 截止后补资料仍不合格、`:292` 封止后关联重试仍受截止约束；`tests/test_research_decisions.py:83` 新假设草稿不登记、不声明独立验证通过（约 3.8 秒）；`tests/test_app.py:625` 在真实 `LocalServer` 上把“封止查询→关联重试→截止拒绝”串成 H 级链路，定向用例通过（10.1 秒）；`tests/test_paper_replay.py:61` 在一条用例内比对生成重放包、结算重放包与完整加密备份的格式、成员集合与备份自述边界，通过（2.9 秒）。合并复跑 `test_prospective` 与上述判断用例共 20 项通过（74.4 秒），`test_research_decisions` 全量 26 项通过（128.9 秒）。本轮不改任何产品代码，故未重跑 Python 全量回归；矩阵统计据此由 47/32/0 更新为 52/27/0，AC44 仍保留“界面 C 级等级标签”这一具体缺口。
 
-15. 本轮（2026-11-06）AC23 限额改动后的重跑：`tests/test_backtest.py:89` 的 500 副本用例单独通过（7.4 秒），同文件全量 7 项通过（7.8 秒）；`test_fixed_evaluation` 19 项通过（35.5 秒）、`test_prospective_series` 11 项通过（46.2 秒）、`test_paper_replay` 14 项通过（48.5 秒）。本轮改动了 `dlt/backtest_limits.py`、`dlt/app.py`、`dlt/prospective_series.py`、`dlt/paper_replay.py`、`dlt/fixed_evaluation.py`、`prototype/app.js`、`prototype/fixed-experiment-journal.js` 与四份限额文档；未重跑 Python 全量回归，未改方法数上限（仍为 5）。
+15. 本轮（2026-11-06）AC23 限额改动后的重跑：`tests/test_backtest.py:89` 的 500 副本用例单独通过（7.4 秒），同文件全量 7 项通过（7.8 秒）；`test_fixed_evaluation` 19 项通过（35.5 秒）、`test_prospective_series` 11 项通过（46.2 秒）、`test_paper_replay` 14 项通过（48.5 秒）；受限额影响的 `test_prospective_settlement`、`test_series_report`、`test_integrity`、`test_paper_http` 合并 59 项通过（263.1 秒），`test_app` 全量 15 项通过（109.7 秒）。本轮改动了 `dlt/backtest_limits.py`、`dlt/app.py`、`dlt/prospective_series.py`、`dlt/paper_replay.py`、`dlt/fixed_evaluation.py`、`prototype/app.js`、`prototype/fixed-experiment-journal.js` 与四份限额文档；未重跑约 580 项的 Python 全量回归，未改方法数上限（仍为 5）。
 
 ## 下一步（按性价比排序）
 
