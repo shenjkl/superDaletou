@@ -15,11 +15,15 @@ const browser = [
 const python = process.env.DLT_PYTHON || path.join(repository, '.venv', 'Scripts', 'python.exe');
 const tempRoot = process.env.DLT_BROWSER_TEST_ROOT;
 
-// AC31, AC35, AC36 and AC71 are judged on copy the user can actually see, so the pass is split by
-// the branch that renders it: `#comparison` and `#evidence` only expose their probability table and
-// limit notice on the offline file:// page, while the overview notice, the quarantine panel and the
-// saved-draft scenario notice require a real LocalServer origin. Every string is checked as a
-// visible element (hit-tested after scroll), never as a template string.
+// AC18, AC31, AC35, AC36, AC65 and AC71 are judged on copy the user can actually see, so the pass
+// is split by the branch that renders it: `#comparison` and `#evidence` only expose their
+// probability table and limit notice on the offline file:// page, while the overview notice, the
+// quarantine panel and the saved-draft scenario notice require a real LocalServer origin. Every
+// string is checked as a visible element (hit-tested after scroll), never as a template string.
+// AC18 additionally freezes the exact-versus-simulated split: the offline recalculation is
+// combinatorial and must stay in exact language, while the live Monte Carlo panels must disclose
+// their sample count, seed and interval method. AC65 reads the compare response inside the page
+// and requires every budget/cost/balance cell to match that data.
 const HINT = '包含未中奖及罕见大奖';
 const HINTED = '理论平均奖金（税前）';
 const OFFLINE_DISCLOSURE = '条形统一使用 0—100% 刻度；整期盈利指税后总奖金超过该方案实际成本。投入不同的方案不作收益排名。';
@@ -291,6 +295,14 @@ test('real Chrome renders the disclosure copy AC31, AC35, AC36, AC71 and AC03 ju
     assert.equal(table.headerRole, 'region', 'the scrollable table lost its landmark role');
     note(`offline bars=${table.bars} media=${JSON.stringify(table.media)}`);
 
+    // AC18: the offline recalculation is combinatorial, so its table must stay in exact language
+    // and never borrow the simulated-interval wording reserved for the Monte Carlo panels.
+    const offlineExact = await evaluateJson(`(() => {const root=document.querySelector('#comparison-results');
+      const text=root.textContent.replace(/\\s+/g,' ');
+      return JSON.stringify({exact:text.includes('精确概率'),simulated:text.includes('模拟区间')})})()`);
+    assert.equal(offlineExact.exact, true, 'the offline exact table dropped its exact-probability marker');
+    assert.equal(offlineExact.simulated, false, 'the offline exact table speaks in simulated intervals');
+
     const idleRow = table.rows.find(row => row.name.startsWith('不参与购买'));
     assert.ok(idleRow, `the offline result table lost the no-purchase row: ${JSON.stringify(table.rows)}`);
     assert.match(idleRow.name, /实际成本 0 元/, `the no-purchase row does not cost zero: ${JSON.stringify(idleRow)}`);
@@ -417,7 +429,8 @@ test('real Chrome renders the disclosure copy AC31, AC35, AC36, AC71 and AC03 ju
       form.querySelector('[name=samples]').value='1000';
       form.querySelector('[name=samples]').dispatchEvent(new Event('input',{bubbles:true}));
       source.dispatchEvent(new Event('change',{bubbles:true}));
-      return JSON.stringify({ready:true,valid:form.checkValidity(),source:source.value})})()`);
+      return JSON.stringify({ready:true,valid:form.checkValidity(),source:source.value,
+        seed:form.querySelector('[name=seed]').value})})()`);
     assert.equal(prepared.ready, true, `the seeded snapshot is not offered as a payout scenario: ${JSON.stringify(prepared)}`);
     assert.equal(prepared.valid, true, `the product evaluation form is invalid: ${JSON.stringify(prepared)}`);
     await click('#live-evaluation-form button[type="submit"]', 'evaluate saved draft');
@@ -452,6 +465,18 @@ test('real Chrome renders the disclosure copy AC31, AC35, AC36, AC71 and AC03 ju
     const evaluationHintNodes = await accessibilityOf(`#live-eval-result [title="${HINT}"]`);
     assert.ok(evaluationHintNodes.some(node => node.description === HINT),
       `the live evaluation table exposes no accessible hint: ${JSON.stringify(evaluationHintNodes).slice(0, 600)}`);
+
+    // AC18: a Monte Carlo panel must say so — sample count, seed and the sampling-error interval
+    // method are visible, and every interval cell is labelled as simulated rather than exact.
+    const simulation = await evaluateJson(`(() => {const root=document.querySelector('#live-eval-result');
+      const text=root.textContent.replace(/\\s+/g,' ');
+      return JSON.stringify({summary:text.includes(${JSON.stringify(`模拟 1,000 次 / 种子 ${prepared.seed}`)}),
+        intervalCopy:text.includes('95% 区间只反映模拟抽样误差'),
+        intervalCells:[...root.querySelectorAll('tbody td')].filter(td=>td.textContent.includes('95% 模拟区间')).length})})()`);
+    assert.equal(simulation.summary, true, `the evaluation panel hides its sample count or seed: ${JSON.stringify(simulation)}`);
+    assert.equal(simulation.intervalCopy, true, 'the evaluation panel dropped its sampling-error disclosure');
+    assert.ok(simulation.intervalCells >= 4, `only ${simulation.intervalCells} evaluation cells label their interval as simulated`);
+    await readCopy(evaluateJson, '#live-eval-result', '95% 区间只反映模拟抽样误差', 'AC18 sampling-error copy');
 
     mark('second scenario for the AC36 comparison panel');
     const second = await evaluateJson(`(() => {const form=document.querySelector('#live-evaluation-form');
@@ -561,6 +586,43 @@ test('real Chrome renders the disclosure copy AC31, AC35, AC36, AC71 and AC03 ju
     const crossHintNodes = await accessibilityOf('#cross-portfolio-result .prize-expectation-label');
     assert.ok(crossHintNodes.some(node => node.description === HINT),
       `the saved-portfolio table exposes no accessible hint: ${JSON.stringify(crossHintNodes).slice(0, 600)}`);
+
+    // AC65: every portfolio row must carry its own budget/cost/balance straight from the compare
+    // response, the no-purchase row stays a flat zero baseline, and the panel refuses to rank.
+    const spend = await evaluateJson(`(async () => {
+      const keys=[...document.querySelectorAll('[data-cross-evaluation]:checked')].map(input=>input.dataset.crossEvaluation);
+      if(keys.length<2)return JSON.stringify({ready:false,reason:'checked keys',keys});
+      const query=keys.map(key=>'key='+encodeURIComponent(key)).join('&');
+      const response=await fetch('/api/evaluations/compare?'+query,{credentials:'same-origin'});
+      if(!response.ok)return JSON.stringify({ready:false,reason:'http '+response.status});
+      const data=await response.json();
+      const entries=Array.isArray(data.entries)?data.entries:[];
+      if(entries.length!==keys.length)return JSON.stringify({ready:false,reason:'entries',entries:entries.length});
+      const yuan=fen=>(Number(fen)/100).toFixed(2)+' 元';
+      const expected=entries.flatMap(entry=>['candidate','control'].map(key=>{
+        const side=entry.pair[key];
+        return yuan(entry.pair.config.budget_fen)+' / '+yuan(side.cost_fen)+' / '+yuan(side.remaining_fen);}));
+      const rows=[...document.querySelectorAll('#cross-portfolio-result tbody tr')];
+      const actual=rows.slice(0,expected.length).map(row=>row.children[1].textContent.replace(/\\s+/g,' ').trim());
+      const mismatches=expected.map((want,i)=>({want,got:actual[i]})).filter(x=>x.want!==x.got);
+      const amounts=[...new Set(entries.map(e=>e.pair.candidate.cost_fen))];
+      const notice=[...document.querySelectorAll('#cross-portfolio-result .notice')].map(n=>n.textContent.replace(/\\s+/g,' ').trim()).join(' ');
+      const idle=rows[rows.length-1];
+      return JSON.stringify({ready:true,rows:rows.length,mismatches,sameCost:amounts.length===1,
+        notice:notice.slice(0,200),
+        idleSpend:idle?.children[1]?.textContent.replace(/\\s+/g,' ').trim()||null,
+        idleMean:idle?.children[6]?.textContent.replace(/\\s+/g,' ').trim()||null,
+        idleNet:idle?.children[7]?.textContent.replace(/\\s+/g,' ').trim()||null})})()`);
+    assert.equal(spend.ready, true, 'the saved-portfolio comparison data was not available');
+    assert.deepEqual(spend.mismatches, [], `budget/cost/balance cells diverge from the response data: ${JSON.stringify(spend.mismatches)}`);
+    assert.equal(spend.idleSpend, '— / 0.00 元 / —', `the no-purchase row is not the flat zero baseline: ${spend.idleSpend}`);
+    assert.equal(spend.idleMean, '0.00 元', `the no-purchase row prices a prize without buying: ${spend.idleMean}`);
+    assert.equal(spend.idleNet, '0.00 元', `the no-purchase row earns a net prize: ${spend.idleNet}`);
+    const rankingCopy = spend.sameCost ? '各组合实际投入相同；结果不构成收益排名或购买建议。'
+      : '各组合实际投入不同，列出成本与余额，不进行收益排名。';
+    assert.ok(spend.notice.includes(rankingCopy), `the comparison panel lost its non-ranking copy: ${spend.notice}`);
+    await readCopy(evaluateJson, '#cross-portfolio-result', '区间只表示模拟抽样误差，不用于显著性判断',
+      'AC65 interval-not-significance copy');
 
     const ledger = () => {
       const result = spawnSync(python, [path.join(__dirname, 'seed_panel_copy_browser.py'), dataDirectory, '--verify'], {
