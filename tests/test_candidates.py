@@ -1,8 +1,8 @@
 from copy import deepcopy
 from datetime import date, timedelta
-import hashlib
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -69,6 +69,22 @@ class CandidateTests(unittest.TestCase):
             generate_pair(history=history, config=config('tree'))
         with self.assertRaisesRegex(CandidateError, 'must not be supplied'):
             generate_pair(history=history, config=config(), model_scores={'artifact_sha256': 'b'*64})
+
+    def test_over_budget_and_ticket_limit_rejections_state_the_required_cost(self):
+        # AC13: the rejection must carry the amount / ticket count it could not fit,
+        # mirroring the offline page's "所选结构需要 X 元，超过当前预算" copy.
+        history = input_rows()
+        cases = [
+            ({'budget_fen': 200, 'structure': 'compound', 'front_count': 6, 'back_count': 3},
+             '所选结构需要 36 元，超过当前预算 2 元；请增加预算或减少选号。'),
+            ({'budget_fen': 100},
+             '所选结构需要 2 元，超过当前预算 1 元；请增加预算或减少选号。'),
+            ({'max_tickets': 3},
+             '所选结构需要 63 注，超过单次生成上限 3 注；请增加预算或减少选号。'),
+        ]
+        for change, message in cases:
+            with self.subTest(change=change), self.assertRaisesRegex(CandidateError, re.escape(message)):
+                generate_pair(history=history, config={**config(), **change})
 
     def test_collapsed_model_scores_terminate_without_partial_pair(self):
         scores = {'front_scores': [1e4]*5+[0.0]*30, 'back_scores': [1e4]*2+[0.0]*10,

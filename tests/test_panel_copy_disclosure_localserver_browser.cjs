@@ -46,6 +46,13 @@ const SCENARIO_ASSUMPTION = '固定公布单注奖金；不重算新增中奖者
 // AC71 forbids presenting any of this as the official forecast for the target issue.
 const FORBIDDEN = '官方预测';
 
+// AC72: the full-backup panel must state exactly that sensitive originals are
+// retained and that the encrypted file is not a sanitised export.
+const BACKUP_SENSITIVE_NOTICE = '快照可能包含个人信息、凭据或路径。加密文件不是脱敏导出；解密候选包含明文。';
+const BACKUP_ACKNOWLEDGE = '我已了解快照包含原始资料，口令遗失后无法恢复';
+const CANDIDATE_ACKNOWLEDGE = '我确认候选为包含敏感原文的明文文件';
+const RESTORE_ACKNOWLEDGE = '我确认恢复副本包含明文敏感资料';
+
 // A result cell mixes the value with an explanation (`0.00%精确概率`), so the numeric part is read
 // from the metric element or the leading text node instead of the whole cell.
 const CELLS = `const readValue=cell=>(cell.querySelector('.probability-value')
@@ -397,6 +404,22 @@ test('real Chrome renders the disclosure copy AC31, AC35, AC36, AC71 and AC03 ju
     await readCopy(evaluateJson, '#source-quarantine-panel', QUARANTINE_HEAD, 'AC03 quarantine scope copy');
     await readCopy(evaluateJson, '#source-quarantine-panel', QUARANTINE_TAIL, 'AC03 quarantine download copy');
     await readCopy(evaluateJson, 'main', '隔离的开奖来源', 'AC03 quarantine panel heading');
+
+    // AC72: the full-backup panel must disclose the sensitive-original retention
+    // and never call the encrypted file a sanitised export, so that reading it
+    // stays an explicit, informed choice.
+    mark('AC72 sensitive-original backup notice');
+    await readCopy(evaluateJson, 'main', BACKUP_SENSITIVE_NOTICE, 'AC72 sensitive-original backup notice');
+    const backupNotice = await evaluateJson(`(() => {
+      const read = selector => document.querySelector(selector)?.closest('label')?.textContent.replace(/\\s+/g,' ').trim() || '';
+      return JSON.stringify({backup: read('#encrypted-backup-form [name=acknowledge]'),
+        candidate: read('#restore-prepare-form [name=acknowledge]'),
+        restore: read('#restore-activate-form [name=acknowledge]'),
+        opens: Boolean(document.querySelector('#encrypted-backup-form'))})})()`);
+    assert.equal(backupNotice.opens, true, 'AC72: the encrypted backup form was not rendered on the data page');
+    assert.match(backupNotice.backup, new RegExp(BACKUP_ACKNOWLEDGE), 'AC72: the backup acknowledgement lost its sensitive-original clause');
+    assert.match(backupNotice.candidate, new RegExp(CANDIDATE_ACKNOWLEDGE), 'AC72: the candidate acknowledgement lost its plaintext clause');
+    assert.match(backupNotice.restore, new RegExp(RESTORE_ACKNOWLEDGE), 'AC72: the restored-copy acknowledgement lost its plaintext clause');
 
     mark('connected evidence disclosure');
     await evaluate("location.hash='#evidence';1");

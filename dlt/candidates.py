@@ -123,7 +123,16 @@ def generate_pair(*, history, config, model_scores=None):
     if type(limit) is not int or limit < 1:
         raise CandidateError('explicit positive ticket limit required')
     if n < 1 or n > limit or n*price > config['budget_fen']:
-        raise CandidateError('budget or ticket limit cannot accommodate structure')
+        # AC13: the rejection must state the required cost (and ticket count)
+        # in the same terms as the offline page, not a bare reason string.
+        reasons = []
+        if price*max(n, 1) > config['budget_fen']:
+            def yuan(amount):
+                return f'{amount//100}' if amount % 100 == 0 else f'{amount/100:.2f}'
+            reasons.append(f'所选结构需要 {yuan(price*max(n, 1))} 元，超过当前预算 {yuan(config["budget_fen"])} 元')
+        if n > limit:
+            reasons.append(f'所选结构需要 {n} 注，超过单次生成上限 {limit} 注')
+        raise CandidateError('；'.join(reasons) + '；请增加预算或减少选号。')
     if n > math.comb(35, 5)*math.comb(12, 2):
         raise CandidateError('requested unique tickets exceed the outcome space')
 
