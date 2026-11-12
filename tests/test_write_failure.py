@@ -64,7 +64,7 @@ class MidTransactionFault:
         return Connection
 
 
-class WriteFailureTests(unittest.TestCase):
+class WriteFailureHarness(unittest.TestCase):
     def setUp(self):
         self.acl_patch = patch('dlt.recovery._require_private_acl')
         self.acl_patch.start()
@@ -169,6 +169,10 @@ class WriteFailureTests(unittest.TestCase):
 
         with patch('sqlite3.connect', side_effect=connect):
             yield fault
+
+
+class WriteFailureTests(WriteFailureHarness):
+    """The original AC33 nine: snapshot import/fence and plan creation."""
 
     def test_readonly_database_makes_the_import_fail_without_touching_records(self):
         seeded_key, seeded = self.seed_import()
