@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
@@ -143,6 +143,16 @@ test('real Chrome keeps AC34 page actions reachable without widening the page at
       });
     });
     serverOutput = '';
+    // AC34 data-seeded pass: the geometry pass now has to hold with a real record
+    // load on the prospective page (a fixed experiment, its closure form inputs, a
+    // closed series and its detail fold), not only over an empty database.
+    const seededDatabase = spawnSync(python, [path.join(__dirname, 'seed_series_closure_browser.py'), dataDirectory], {
+      cwd: repository, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, PYTHONPATH: `${repository};${path.join(repository, 'tests')}` },
+    });
+    if (seededDatabase.status !== 0) throw new Error(`series-closure seed failed: ${seededDatabase.stderr}`);
+    const seriesSeed = JSON.parse(seededDatabase.stdout.trim().split(/\r?\n/).at(-1));
+    assert.equal(seriesSeed.completeness, 'no_results', 'seeded series is not the no-results series');
     serverProcess = spawn(python, [path.join(__dirname, 'browser_local_server.py'), dataDirectory, String(port)], {
       cwd: repository,
       windowsHide: true,
@@ -227,7 +237,10 @@ test('real Chrome keeps AC34 page actions reachable without widening the page at
     const evaluateJson = async expression => JSON.parse(await evaluate(expression));
     const waitFor = async (description, probe, attempts = 300, interval = 100) => {
       for (let attempt = 0; attempt < attempts; attempt++) {
-        if (await probe()) return;
+        // The page keeps re-rendering on its refresh loop, so a probe evaluation can be aborted
+        // mid-navigation; an aborted probe counts as "not ready yet" instead of failing the case.
+        try { if (await probe()) return; }
+        catch { /* the page is between renders */ }
         await new Promise(resolve => setTimeout(resolve, interval));
       }
       throw new Error(`timeout waiting for ${description}`);
@@ -282,6 +295,58 @@ test('real Chrome keeps AC34 page actions reachable without widening the page at
     assert.equal(pendingJournal.articles, 1, 'the pending startup write rendered more than one journal article');
     assert.deepEqual(pendingJournal.buttons.sort(), ['check', 'continue', 'fence']);
 
+    // The seeded records must be live on the prospective page before the geometry pass counts as a
+    // real-data test; without this an empty page would keep satisfying every control check silently.
+    await openPage('prospective');
+    let seriesReady = false;
+    for (let attempt = 0; attempt < 300 && !seriesReady; attempt++) {
+      seriesReady = await evaluate(
+        "Boolean(document.querySelector('#series-list'))"
+        + "&&document.querySelector('#series-list')?.textContent.includes('已关闭')"
+        + "&&Boolean(document.querySelector('#fixed-experiment-list [data-action=\"view-fixed-experiment\"]'))").catch(() => false);
+      if (!seriesReady) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!seriesReady) {
+      const diagSeries = await evaluate(`(()=>{const root=document.querySelector('#series-list');
+        return JSON.stringify({exists:Boolean(root),text:(root?.textContent||'').replace(/\\s+/g,' ').slice(0,260),
+        page:location.hash,status:document.body.dataset.serverStatus,
+        fixed:document.querySelectorAll('#fixed-experiment-list [data-action="view-fixed-experiment"]').length})})()`);
+      throw new Error('SERIES NOT READY: ' + diagSeries);
+    }
+    // The cross-period report only loads when its own details fold is opened; the panel-copy family
+    // opens it the same way because synthetic mouse events do not flip a native <summary>.
+    let reportFold = false;
+    for (let attempt = 0; attempt < 60 && !reportFold; attempt++) {
+      reportFold = await evaluate(
+        "(() => {const details=document.querySelector('#series-list details.series-report');"
+        + "if(!details)return false;details.open=true;return details.open})()").catch(() => false);
+      if (!reportFold) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(reportFold, true, 'the seeded series report fold could not be opened');
+    let reportReady = false;
+    for (let attempt = 0; attempt < 300 && !reportReady; attempt++) {
+      reportReady = await evaluate(
+        "document.querySelector('#series-list')?.textContent.includes('暂无有效结果')"
+        + "&&document.querySelector('#series-list')?.textContent.includes('计划 1 期 · 可计入 0 期 · 缺口 1 期')").catch(() => false);
+      if (!reportReady) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(reportReady, true,
+      'the seeded no-results report never loaded after unfolding the series detail');
+    const seededPage = await evaluateJson(`(() => {const list=document.querySelector('#fixed-experiment-list');
+      const detail=document.querySelector('[data-action="view-fixed-experiment"]');
+      let detailOpened=false;
+      if(detail){detail.click();detailOpened=true;}
+      return JSON.stringify({experiments:list?list.querySelectorAll('[data-action="view-fixed-experiment"]').length:0,
+        closedTag:document.body.textContent.includes('已关闭'),
+        noResults:document.body.textContent.includes('暂无有效结果'),
+        closureReason:document.body.textContent.includes('已登记奖期继续计算'),
+        detailOpened})})()`);
+    assert.equal(seededPage.experiments, 1, 'the seeded fixed experiment is not listed on the prospective page');
+    assert.equal(seededPage.closedTag, true, 'the seeded closed series lost its closed tag');
+    assert.equal(seededPage.noResults, true, 'the seeded series report lost its no-results wording');
+    assert.equal(seededPage.closureReason, true, 'the seeded closure reason tail is not shown');
+    assert.equal(seededPage.detailOpened, true, 'the seeded experiment detail could not be opened');
+
     const reports = {};
     for (const width of WIDTHS) {
       await setWidth(width);
@@ -313,6 +378,22 @@ test('real Chrome keeps AC34 page actions reachable without widening the page at
     t.diagnostic(`AC34 hit-test pass checked ${totalChecked} live controls (`
       + Object.entries(reports).map(([key, report]) => `${key}=${report.checked}/${report.hiddenCount}`).join(' ')
       + '); excluded = hidden or collapsed');
+    // The empty-database run only exposed two live controls on the prospective page at 390; with the
+    // seeded records the same page has to still exercise a real control load, and its data tables
+    // have to stay inside their own scroll containers at the narrowest width.
+    const seededNarrow = reports['390:prospective'];
+    const seededWide = reports['1440:prospective'];
+    assert.ok(seededNarrow.checked + seededNarrow.hiddenCount >= 4,
+      `the seeded prospective page only reached ${seededNarrow.checked}/${seededNarrow.hiddenCount} controls (live/hidden) at 390, `
+      + `so the real-data geometry pass degenerated back towards the empty-database run`);
+    assert.ok(seededWide.checked + seededWide.hiddenCount >= 8,
+      `the seeded prospective page only reached ${seededWide.checked}/${seededWide.hiddenCount} controls (live/hidden) at 1440, `
+      + `so the real-data geometry pass never exercised the seeded records`);
+    for (const [key, report] of Object.entries(reports)) {
+      if (!key.endsWith(':prospective')) continue;
+      assert.ok(report.scrollWidth <= report.innerWidth + 1,
+        `the seeded prospective page widened the page at ${key}`);
+    }
     for (const name of ['data', 'evidence']) {
       const narrow = reports[`390:${name}`];
       assert.ok(narrow.scrollers.some(box => box.table),
@@ -353,7 +434,9 @@ test('real Chrome keeps AC34 page actions reachable without widening the page at
       });
     let navFocus = null;
     const navWalk = [];
-    for (let i = 0; i < 24 && !navFocus; i++) {
+    // The seeded records lengthen the data page's focus order before the sidebar links, so the
+    // walk budget here has to cover the longer real-data tab sequence.
+    for (let i = 0; i < 60 && !navFocus; i++) {
       await tab();
       const focused = await evaluateJson(FOCUS);
       navWalk.push(focused);

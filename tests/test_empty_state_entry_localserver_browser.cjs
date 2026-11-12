@@ -248,6 +248,34 @@ test('real Chrome keeps empty states honest and the entries reachable (AC01, AC0
       field.dispatchEvent(new Event('input',{bubbles:true}));
       field.dispatchEvent(new Event('change',{bubbles:true}));
       return field.value})()`);
+    // The wizard and prospective panels re-render on their own loops; synthetic CDP mouse events do
+    // not activate their data-action buttons, so reachability is asserted first and the product's
+    // native click handler is used for the activation itself.
+    const nativeClick = async (selector, label) => {
+      let state = null;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        state = await evaluateJson(`(() => {const element=document.querySelector(${JSON.stringify(selector)});
+          if(!element)return JSON.stringify({found:false});
+          element.scrollIntoView({block:'center',inline:'center'});
+          const rect=element.getBoundingClientRect();
+          const hit=rect.width>0&&rect.height>0?document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2):null;
+          return JSON.stringify({found:true,disabled:Boolean(element.disabled),
+            reachable:Boolean(hit)&&(hit===element||element.contains(hit)||hit.contains(element))})})()`);
+        if (state.found && !state.disabled && state.reachable) break;
+        await new Promise(resolve => setTimeout(resolve, 120));
+      }
+      assert.equal(state?.found, true, `${label}: ${selector} was never rendered`);
+      assert.equal(state?.disabled, false, `${label}: ${selector} was disabled`);
+      assert.equal(state?.reachable, true, `${label}: ${selector} is not reachable for a click`);
+      await evaluate(`(() => {const element=document.querySelector(${JSON.stringify(selector)});element.click();return 1})()`);
+    };
+    const waitAfterReload = async (description, expression, attempts = 600, interval = 100) => {
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        try { if (await evaluate(expression)) return; } catch { /* the page is still navigating */ }
+        await new Promise(resolve => setTimeout(resolve, interval));
+      }
+      throw new Error(`timed out waiting for ${description} after reload`);
+    };
 
     // ---- offline branch: the standalone generation page carries the required-cost rejection
     // and the stale-result registration guard without any server ----
@@ -464,6 +492,57 @@ test('real Chrome keeps empty states honest and the entries reachable (AC01, AC0
     assert.equal(liveStale.resultActions, 0, 'the stale live result still offers its follow-up actions');
     assert.equal(liveStale.tables, 0, 'the stale live result still shows the saved package');
     note(`AC15 live guard hid the saved panel (${liveStale.resultActions} actions left)`);
+
+    mark('AC24 saved draft keeps every sub-note across return and refresh');
+    // The live form still carries the stale guard edit, so loading the saved draft raises a native
+    // confirm dialog; headless Chrome cannot answer it, so it is auto-accepted here.
+    await evaluate("(() => {window.confirm=()=>true;return 1})()");
+    await waitFor('the saved live draft in history',
+      "Boolean(document.querySelector('#live-history [data-action=\"load-saved-pair\"]'))");
+    const liveKey = await evaluate(`document.querySelector('#live-history [data-action="load-saved-pair"]').dataset.pairKey`);
+    const recorded = await evaluate(`fetch('/api/pairs?key=' + encodeURIComponent(${JSON.stringify(liveKey)}),{credentials:'same-origin'}).then(r=>r.json())`);
+    assert.ok(recorded?.pair?.candidate?.tickets?.length >= 2, 'the recorded draft has no sub-notes');
+    const expectedTickets = ['candidate', 'control'].map(kind => recorded.pair[kind].tickets.map(
+      ticket => ticket.front.map(n => String(n).padStart(2, '0')).join('') + '+' + ticket.back.map(n => String(n).padStart(2, '0')).join('')));
+    const recordedFields = {budget: (recorded.pair.config.budget_fen / 100).toFixed(2),
+      target: recorded.pair.config.target_issue, window: String(recorded.pair.config.window),
+      seed: String(recorded.pair.config.seed)};
+    const captureLive = () => evaluateJson(`(() => {const root=document.querySelector('#live-results');
+      return JSON.stringify({
+        summary:[...root.querySelectorAll('.portfolio-tickets > summary')].map(x=>x.textContent.replace(/\s+/g,' ').trim()),
+        tickets:[...root.querySelectorAll('.portfolio-tickets ol li')].map(x=>x.textContent.replace(/\s+/g,'')),
+        fields:{budget:document.querySelector('#live-budget')?.value,target:document.querySelector('#live-target')?.value,
+          window:document.querySelector('#live-window')?.value,seed:document.querySelector('#live-seed')?.value}})})()`);
+    // Looking the recorded draft up from the saved-draft row restores its parameters and every sub-note.
+    await nativeClick('#live-history [data-action="load-saved-pair"]', 'reload the saved live draft');
+    await waitFor('the restored live draft result', "document.querySelector('#live-results')?.textContent.includes('已保存 / 待评估')");
+    const liveBefore = await captureLive();
+    assert.deepEqual(liveBefore.fields, recordedFields, 'the restored draft did not reload its recorded parameters');
+    assert.deepEqual(liveBefore.tickets, expectedTickets[0].concat(expectedTickets[1]),
+      'the restored draft does not list every recorded sub-note');
+    // Returning to the generation page must keep the parameters and all sub-notes unchanged.
+    await evaluate("location.hash='#overview';1");
+    await waitFor('the overview page', "Boolean(document.querySelector('#live-overview'))");
+    await evaluate("location.hash='#generation';1");
+    await waitFor('the generation page returned', "Boolean(document.querySelector('#live-generation-form'))");
+    const returned = await captureLive();
+    assert.deepEqual(returned, liveBefore, 'returning to the generation page changed parameters or sub-notes');
+    // A refresh starts from a clean session, then the formal record is restored from the LocalServer
+    // with exactly the parameters and sub-notes the page showed before.
+    await send('Page.reload', { ignoreCache: true });
+    await waitAfterReload('the reloaded generation page',
+      "document.body.dataset.serverStatus==='verified'&&Boolean(document.querySelector('#live-history [data-action=\"load-saved-pair\"]'))");
+    let clean = false;
+    for (let attempt = 0; attempt < 50 && !clean; attempt++) {
+      clean = await evaluate("document.querySelector('#live-results')?.textContent.includes('等待生成候选方案')").catch(() => false);
+      if (!clean) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(clean, true, 'the refreshed page still shows the pre-refresh result instead of starting clean');
+    await nativeClick('#live-history [data-action="load-saved-pair"]', 'reload the saved live draft after refresh');
+    await waitFor('the reloaded live result', "document.querySelector('#live-results')?.textContent.includes('已保存 / 待评估')");
+    const liveAfter = await captureLive();
+    assert.deepEqual(liveAfter, liveBefore, 'the refreshed formal record changed parameters or sub-notes');
+    note(`AC24 kept ${liveAfter.tickets.length} recorded sub-notes across return and refresh`);
   } catch (error) {
     const context = `stage=${stage}\nnotes=${JSON.stringify(notes)}\nserver=${serverOutput.slice(-4000)}\n${error.stack}`;
     try { fs.writeFileSync(breadcrumb, context); } catch { /* reporting only */ }

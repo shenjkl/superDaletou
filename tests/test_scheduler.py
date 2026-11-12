@@ -121,6 +121,35 @@ class SchedulerTests(unittest.TestCase):
         self.advance(100)
         self.assertIsNone(self.scheduler.claim(self.plan))
 
+    def test_every_missing_plan_field_is_rejected_and_keeps_the_plan_paused(self):
+        # AC40: 缺任一必填字段（含重试/时区/超时）→ 创建或编辑被拒；计划保持停用，
+        # 后台不会运行；多个字段同时缺失时逐个列名。
+        required = ('start_at', 'interval_seconds', 'timezone_offset_minutes', 'page_size', 'timeout_seconds',
+                    'max_bytes', 'retry_count', 'retry_wait_seconds')
+        for field in required:
+            with self.subTest(field=field):
+                bad = configuration(); del bad[field]
+                with self.assertRaisesRegex(ScheduleError, 'missing plan fields: ' + field):
+                    self.scheduler.create_plan(bad)
+        multi = configuration(); del multi['retry_count']; del multi['timezone_offset_minutes']
+        with self.assertRaisesRegex(ScheduleError, 'missing plan fields: timezone_offset_minutes, retry_count'):
+            self.scheduler.create_plan(multi)
+        self.assertEqual([p['id'] for p in self.scheduler.list_plans()], [self.plan])
+        self.assertEqual(self.scheduler.list_runs(self.plan), [])
+        self.assertIsNone(self.scheduler.claim(self.plan))
+        # 编辑路径同样整单复核：缺任一字段被拒，原配置与停用状态不变。
+        digest = self.scheduler.list_plans()[0]['config_sha256']
+        full = {**configuration(), 'max_pages': 100}
+        for field in ('retry_count', 'retry_wait_seconds', 'timezone_offset_minutes', 'timeout_seconds'):
+            with self.subTest(edit=field):
+                edited = dict(full); del edited[field]
+                with self.assertRaisesRegex(ScheduleError, '字段不完整'):
+                    self.scheduler.edit_plan(self.plan, edited, expected_sha256=digest)
+        current = self.scheduler.list_plans()[0]
+        self.assertEqual(current['config_sha256'], digest)
+        self.assertFalse(current['enabled'])
+        self.assertIsNone(self.scheduler.claim(self.plan))
+
     def test_manual_one_off_is_durable_and_does_not_change_paused_plan(self):
         before = self.scheduler.list_plans()[0]
         manual = self.scheduler.create_one_off(self.plan)

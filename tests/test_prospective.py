@@ -105,6 +105,24 @@ class ProspectiveTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("DELETE FROM fixed_experiments WHERE request_key='exp'")
 
+    def test_target_issue_comes_from_reviewed_calendar_and_unverified_calendar_blocks(self):
+        # AC06: the target issue must be resolved by the reviewed calendar; the
+        # next number after the snapshot (or after the calendar) is not a valid
+        # target, and an unverified calendar cannot support the selection.
+        guess = '26018'  # reviewed calendar says 26017; calendar+1 is not a target
+        guessed = {**self.protocol, 'target_issue': guess, 'observation_issues': [guess]}
+        with self.assertRaisesRegex(RegistrationError, 'reviewed calendar or rule does not identify target and version'):
+            self.repo.freeze('exp', guessed)
+        incomplete = self.review('calendar', {'draw_date': self.calendar['draw_date'],
+                                              'cutoff_at': self.calendar['cutoff_at']})
+        with self.assertRaisesRegex(RegistrationError, 'reviewed calendar or rule does not identify target and version'):
+            self.repo.freeze('exp', {**self.protocol, 'calendar_review_id': incomplete})
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM fixed_experiments').fetchone()[0], 0)
+        # Control: the verified calendar still freezes the same request, so the
+        # block above rejects the unverified target rather than everything.
+        self.assertEqual(self.repo.freeze('exp', self.protocol)['status'], 'locally_attested')
+
     def test_prepared_fixed_write_is_queryable_idempotent_and_fence_blocks_late_commit(self):
         intent = self.repo.prepare_write('pending-exp', self.protocol)
         self.assertEqual(intent['status'], 'unknown')
@@ -198,6 +216,29 @@ class ProspectiveTests(unittest.TestCase):
         repo = ProspectiveRepository(self.path, clock=lambda: next(times))
         with self.assertRaisesRegex(RegistrationError, 'deadline reached'):
             repo.freeze('exp', self.protocol)
+
+    def test_ineligible_registration_keeps_reason_queryable_and_publishes_nothing(self):
+        # AC25: a submission after the internal deadline is not counted as a
+        # qualified prospective record; the retained request and the exact
+        # rejection reason stay queryable and no partial record is published.
+        self.now = self.deadline - timedelta(minutes=1)  # internal deadline passed, official cutoff not yet
+        intent = self.repo.prepare_write('late-exp', self.protocol)
+        self.assertEqual(intent['status'], 'unknown')
+        with self.assertRaisesRegex(RegistrationError, 'registration at or after deadline is not eligible'):
+            self.repo.freeze('late-exp', self.protocol)
+        self.assertEqual(self.repo.write_status('late-exp', intent['request_sha256'])['status'], 'unknown')
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM fixed_experiments WHERE request_key='late-exp'").fetchone()[0], 0)
+        # A repeat submission is rejected with the same retained reason.
+        with self.assertRaisesRegex(RegistrationError, 'registration at or after deadline is not eligible'):
+            self.repo.freeze('late-exp', self.protocol)
+        # An unverifiable cutoff blocks the same way and never leaves a record.
+        unverifiable = self.review('calendar', {'issue': '26017', 'draw_date': self.calendar['draw_date'],
+                                                'version': self.calendar['version']})
+        with self.assertRaises(RegistrationError):
+            self.repo.freeze('unknown-deadline', {**self.protocol, 'calendar_review_id': unverifiable})
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM fixed_experiments WHERE request_key='unknown-deadline'").fetchone()[0], 0)
 
     def test_target_outcome_existing_anywhere_blocks_backfill(self):
         changed = deepcopy(self.source)

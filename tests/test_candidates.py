@@ -70,6 +70,26 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaisesRegex(CandidateError, 'must not be supplied'):
             generate_pair(history=history, config=config(), model_scores={'artifact_sha256': 'b'*64})
 
+    def test_generated_pair_keeps_pending_descriptive_evidence_without_adoption_fields(self):
+        # AC32: under an unverified statistical protocol the generator only
+        # emits descriptive candidates: evidence stays pending, the
+        # recommendation states there is no supporting evidence, and no
+        # adoption / purchase recommendation field is produced at all.
+        scores = {'front_scores': [float(i)/35 for i in range(35)], 'back_scores': [float(i)/12 for i in range(12)],
+                  'artifact_sha256': 'b'*64}
+        pair = generate_pair(history=input_rows(), config=config('tree'), model_scores=scores)
+        self.assertEqual(pair['evidence'], 'pending')
+        self.assertEqual(pair['recommendation'], 'no evidence supporting preferential adoption')
+        self.assertEqual(set(pair), {'version', 'runtime', 'code_sha256', 'config', 'history_first', 'history_last',
+                                     'history_sha256', 'model_artifact_id', 'candidate', 'control', 'evidence',
+                                     'recommendation', 'pair_sha256'})
+        for label in ('candidate', 'control'):
+            self.assertEqual(set(pair[label]),
+                             {'seed', 'tickets', 'pool', 'count', 'cost_fen', 'remaining_fen', 'ticket_groups'})
+        flat = json.dumps(pair, ensure_ascii=False)
+        for word in ('auto_adopt', 'accept_suggestion', 'buy_recommendation', '购买推荐', '自动采用'):
+            self.assertNotIn(word, flat)
+
     def test_over_budget_and_ticket_limit_rejections_state_the_required_cost(self):
         # AC13: the rejection must carry the amount / ticket count it could not fit,
         # mirroring the offline page's "所选结构需要 X 元，超过当前预算" copy.

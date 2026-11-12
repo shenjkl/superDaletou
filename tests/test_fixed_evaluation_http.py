@@ -1,6 +1,8 @@
 import http.client
+import hashlib
 import json
 import sqlite3
+import subprocess
 import threading
 import time
 import unittest
@@ -9,6 +11,7 @@ from urllib.parse import urlencode
 from unittest.mock import patch
 
 from dlt.app import Handler, LocalServer, _fixed_evaluation_write_digest
+from dlt.candidates import _canonical
 from dlt.holdout_reservation import reserve_range
 from dlt.fixed_evaluation import _environment as fixed_evaluation_environment
 import test_fixed_evaluation as fixtures
@@ -256,3 +259,79 @@ class FixedEvaluationHttpTests(unittest.TestCase):
             attempts = db.execute('SELECT count(*) FROM fixed_evaluation_attempts WHERE reservation_id=?',
                                   (self.reservation,)).fetchone()[0]
         self.assertEqual(attempts, 1)
+
+    def test_late_worker_cannot_publish_after_interruption_recovery(self):
+        """AC19: an interrupted attempt stays failed even when its old worker
+        finishes late and tries to publish the report."""
+        freeze = {'reservation_id': self.reservation, 'methods': self.methods,
+                  'hypothesis': '中断后迟到写回', 'timeout': 30, 'confirmed': True,
+                  'request_key': 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}
+        freeze['request_sha256'] = _fixed_evaluation_write_digest('freeze', {
+            k: freeze[k] for k in ('reservation_id', 'methods', 'hypothesis', 'timeout', 'confirmed')})
+        status, _, created = self.request('POST', '/api/fixed-evaluations', freeze, self.write)
+        self.assertEqual((status, created['evaluation']['status']), (200, 'pending'))
+        spec = self.server.fixed_evaluations.get(self.reservation)['protocol']
+        report = {
+            'protocol_sha256': hashlib.sha256(_canonical(spec)).hexdigest(),
+            'reservation_id': self.reservation,
+            'methods': [{'id': item['id'], 'result': {
+                'protocol': item['protocol'], 'scenarios': spec['scenarios'],
+                'protocol_sha256': hashlib.sha256(_canonical(item['protocol'])).hexdigest(),
+                'scenarios_sha256': hashlib.sha256(_canonical(spec['scenarios'])).hexdigest()}}
+                for item in spec['methods']]}
+        release = threading.Event()
+
+        class LateWorker:
+            returncode = 0
+            def communicate(self, payload, timeout=None):
+                if not release.wait(timeout=timeout):
+                    raise subprocess.TimeoutExpired('late worker', timeout)
+                return _canonical(report), b''
+            def poll(self):
+                return 0
+            def kill(self):
+                pass
+
+        with patch('dlt.fixed_evaluation.subprocess.Popen', return_value=LateWorker()):
+            start = {'reservation_id': self.reservation, 'retry': False,
+                     'request_key': 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'}
+            start['request_sha256'] = _fixed_evaluation_write_digest('start', {
+                'reservation_id': self.reservation, 'retry': False})
+            status, _, started = self.request('POST', '/api/fixed-evaluations/start', start, self.write)
+            self.assertEqual((status, started['evaluation']['status']), (200, 'running'))
+            until = time.monotonic() + 10
+            while time.monotonic() < until and self.reservation not in self.server.fixed_evaluations.processes:
+                time.sleep(.02)
+            self.assertIn(self.reservation, self.server.fixed_evaluations.processes,
+                          'the interrupted worker was never attached')
+            # The restart path marks the running attempt failed while the worker
+            # still holds its report.
+            self.server.fixed_evaluations.recover_interrupted()
+            status, _, before = self.request('GET', '/api/fixed-evaluations', headers=self.read)
+            self.assertEqual(status, 200)
+            entry = next(item for item in before['evaluations'] if item['reservation_id'] == self.reservation)
+            self.assertEqual(entry['status'], 'failed')
+            self.assertIsNone(entry['report'])
+        # The old worker finishes after the recovery; its report must be dropped.
+        release.set()
+        until = time.monotonic() + 10
+        while time.monotonic() < until:
+            if not self.server.fixed_evaluations.threads:
+                break
+            time.sleep(.05)
+        self.assertFalse(self.server.fixed_evaluations.threads, 'the late worker thread never finished')
+        with closing(sqlite3.connect(self.path)) as db:
+            attempts = db.execute('SELECT status,report_sha256 FROM fixed_evaluation_attempts '
+                                  'WHERE reservation_id=?', (self.reservation,)).fetchall()
+            row = db.execute('SELECT status,report_sha256,error FROM fixed_evaluations WHERE reservation_id=?',
+                             (self.reservation,)).fetchone()
+        self.assertEqual([item[0] for item in attempts], ['failed'])
+        self.assertEqual([item[1] for item in attempts], [None])
+        self.assertEqual(row[0], 'failed')
+        self.assertIsNone(row[1])
+        self.assertEqual(row[2], '服务中断，本次评估未发布报告；可按原协议显式重试')
+        status, _, after = self.request('GET', '/api/fixed-evaluations', headers=self.read)
+        self.assertEqual(status, 200)
+        entry = next(item for item in after['evaluations'] if item['reservation_id'] == self.reservation)
+        self.assertEqual(entry['status'], 'failed')
+        self.assertIsNone(entry['report'])
