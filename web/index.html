@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>大乐透实战分析与组合优化台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">DLT</div>
+        <div>
+          <div class="brand-title">大乐透分析优化台</div>
+          <div class="brand-sub">数据 · 过滤 · 缩水 · 回测</div>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav">
+        <button class="nav-item active" data-page="analytics">数据与走势看板</button>
+        <button class="nav-item" data-page="generator">智能选号与缩水</button>
+        <button class="nav-item" data-page="backtest">历史回测对比</button>
+        <button class="nav-item" data-page="plans">我的方案与兑奖</button>
+      </nav>
+
+      <div class="sidebar-sync">
+        <div class="sync-status" id="db-status">正在加载本地开奖库...</div>
+        <button class="btn btn-primary btn-block" id="btn-sync">联网同步最新开奖</button>
+        <p class="sync-note">内置 2007–2026 历史开奖；历史回测与结构优化不改变单注等概率本质，理性参考。</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">数据与走势看板</h1>
+          <p class="page-desc" id="page-desc">查看前/后区冷热、遗漏极值、和值/奇偶/区间/AC形态分布</p>
+        </div>
+        <div class="topbar-meta" id="latest-banner"></div>
+      </header>
+
+      <div id="toast" class="toast" hidden></div>
+
+      <section id="page-analytics" class="page active"></section>
+      <section id="page-generator" class="page"></section>
+      <section id="page-backtest" class="page"></section>
+      <section id="page-plans" class="page"></section>
+    </main>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

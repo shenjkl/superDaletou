@@ -1,7 +1,8 @@
-param(
-    [string]$Database = 'runtime/research.sqlite3',
+﻿param(
+    [string]$Database = 'runtime/dlt.sqlite3',
     [ValidateRange(1, 65535)]
-    [int]$Port = 8766
+    [int]$Port = 8766,
+    [switch]$NoOpen
 )
 
 Set-StrictMode -Version Latest
@@ -22,7 +23,11 @@ if ($LASTEXITCODE -ne 0 -or $venvVersion -ne '3.12') {
 
 Push-Location $projectRoot
 try {
-    & $venvPython -m dlt.app --db $Database --port $Port
+    $pyArgs = @('-m', 'dlt.app', '--db', $Database, '--port', $Port)
+    if (-not $NoOpen) {
+        $pyArgs += '--open'
+    }
+    & $venvPython @pyArgs
     exit $LASTEXITCODE
 }
 finally {
